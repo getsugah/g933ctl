@@ -127,6 +127,8 @@ struct ZoneUi {
 struct Layout {
     grid: gtk::Grid,
     cols: Cell<u32>,
+    /// Last measured minimum width of the grid for 1, 2 and 3 columns (index = columns).
+    min_width: [Cell<i32>; 4],
     bat: gtk::Widget,
     side: gtk::Widget,
     profiles: gtk::Widget,
@@ -147,6 +149,31 @@ impl Layout {
             w if w < 900 => 1,
             w if w < 1650 => 2,
             _ => 3,
+        }
+    }
+
+    /// Pick the column count from the space available and the *measured* minimum width of
+    /// each layout: with the headset connected the cards are wider than the fixed thresholds
+    /// assume (a 3-column view could exceed a 1080p screen and lock the window's width).
+    fn fit(&self, avail: i32) {
+        let cur = self.cols.get();
+        if cur == 0 {
+            self.apply(Self::cols_for(avail));
+            return;
+        }
+        let (min, _, _, _) = self.grid.measure(gtk::Orientation::Horizontal, -1);
+        self.min_width[cur as usize].set(min);
+        if std::env::var_os("G933CTL_TRACE").is_some() {
+            eprintln!("disposition : {cur} colonnes, largeur minimale {min} px, disponible {avail} px");
+        }
+        if cur > 1 && min > avail {
+            self.apply(cur - 1);
+        } else if cur < 3 {
+            let next = cur + 1;
+            let threshold = if next == 2 { 900 } else { 1650 };
+            if avail >= threshold.max(self.min_width[next as usize].get()) {
+                self.apply(next);
+            }
         }
     }
 
@@ -388,6 +415,7 @@ impl Ui {
         let layout = Layout {
             grid: grid.clone(),
             cols: Cell::new(0),
+            min_width: Default::default(),
             bat: bat.upcast(),
             side: sidec.clone().upcast(),
             profiles: more.profiles_card.clone().upcast(),
@@ -406,7 +434,7 @@ impl Ui {
         main.append(&header);
         main.append(&grid);
         let clamp = adw::Clamp::builder().maximum_size(2200).child(&main).build();
-        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
+        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::External).child(&clamp).build();
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
         hb.add_css_class("flat");
@@ -579,7 +607,8 @@ impl Ui {
         glib::timeout_add_local(Duration::from_millis(200), move || {
             let w = u.scroll.width();
             if w > 0 {
-                u.layout.apply(Layout::cols_for(w));
+                // content width = scroll width minus the dashboard side padding
+                u.layout.fit(w - 36);
             }
             u.refresh();
             while let Ok(ev) = u.tray_rx.try_recv() {
