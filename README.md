@@ -34,8 +34,8 @@ L'interface s'adapte à la largeur de la fenêtre : une, deux ou trois colonnes.
 Paquets dans les [releases](../../releases) :
 
 ```sh
-sudo dnf install ./g933ctl-0.4.2-1.x86_64.rpm      # Fedora 44+
-sudo apt install ./g933ctl_0.4.2-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
+sudo dnf install ./g933ctl-0.4.3-1.x86_64.rpm      # Fedora 44+
+sudo apt install ./g933ctl_0.4.3-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
 ```
 
 Les paquets installent une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur

@@ -32,7 +32,7 @@ window.dash-window headerbar { background: transparent; box-shadow: none; }
 .status-pill.idle .dot { background: #ffc35a; box-shadow: 0 0 8px #ffc35a; }
 .status-pill.on .dot { background: @dash_ok; box-shadow: 0 0 10px @dash_ok; }
 
-.card-dash { padding: 16px 18px; border-radius: 14px; border: 1px solid @dash_line;
+.card-dash { padding: 13px 16px; border-radius: 14px; border: 1px solid @dash_line;
   background-image: linear-gradient(160deg, #0e2b34 0%, #0a1d26 60%, #08161e 100%);
   box-shadow: inset 0 1px alpha(white, 0.06), 0 3px 6px alpha(black, 0.28); }
 .card-dash.accent-teal { border-color: #1fc4bf; box-shadow: 0 0 14px alpha(#00d8d0, 0.18), inset 0 1px alpha(#8ffff6, 0.12); }
@@ -43,7 +43,7 @@ window.dash-window headerbar { background: transparent; box-shadow: none; }
 .row-title { font-size: 14px; font-weight: 600; }
 .muted { color: @dash_muted; font-size: 13px; }
 .value { color: @dash_teal; font-weight: 700; }
-.big { font-size: 44px; font-weight: 800; }
+.big { font-size: 34px; font-weight: 800; }
 .big.teal { color: @dash_teal; }
 .big.orange { color: @dash_orange; }
 

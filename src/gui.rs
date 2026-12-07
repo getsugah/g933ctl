@@ -135,7 +135,6 @@ struct Layout {
     mic: gtk::Widget,
     /// Holds the two lighting zone cards side by side (stacked in one column).
     zones: gtk::Box,
-    viz: gtk::Widget,
     gk: gtk::Widget,
     opt: gtk::Widget,
     meter: gtk::Widget,
@@ -162,7 +161,8 @@ impl Layout {
         self.zones.set_orientation(if cols == 1 { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
         // (widget, column, row, width, height)
         let place: Vec<(&gtk::Widget, i32, i32, i32, i32)> = match cols {
-            1 => [&self.bat, &self.side, &self.meter, &self.profiles, &self.eq, &self.surround, &self.mic, &z, &self.viz, &self.gk, &self.opt]
+            // (the lighting row `z` holds the two zone cards and the audio visualizer)
+            1 => [&self.bat, &self.side, &self.mic, &self.eq, &self.meter, &self.profiles, &self.surround, &z, &self.gk, &self.opt]
                 .into_iter()
                 .enumerate()
                 .map(|(i, w)| (w, 0, i as i32, 1, 1))
@@ -170,29 +170,28 @@ impl Layout {
             2 => vec![
                 (&self.bat, 0, 0, 1, 1),
                 (&self.side, 1, 0, 1, 1),
-                (&self.meter, 0, 1, 2, 1),
-                (&self.profiles, 0, 2, 2, 1),
-                (&self.eq, 0, 3, 2, 1),
-                (&self.surround, 0, 4, 1, 1),
-                (&self.mic, 1, 4, 1, 1),
+                (&self.eq, 0, 1, 2, 1),
+                (&self.meter, 0, 2, 2, 1),
+                (&self.mic, 0, 3, 1, 1),
+                (&self.profiles, 0, 4, 1, 1),
+                (&self.surround, 1, 3, 1, 2),
                 (&z, 0, 5, 2, 1),
-                (&self.viz, 0, 6, 1, 1),
-                (&self.gk, 1, 6, 1, 1),
-                (&self.opt, 0, 7, 2, 1),
+                (&self.gk, 0, 6, 1, 1),
+                (&self.opt, 1, 6, 1, 1),
             ],
-            // dashboard: two wide columns on the left, a column of audio cards on the right
+            // dashboard: small status cards on top, the sound block (equalizer + meters), then
+            // the settings; the tall surround card spans three rows on the right
             _ => vec![
                 (&self.bat, 0, 0, 1, 1),
                 (&self.side, 1, 0, 1, 1),
-                (&self.meter, 2, 0, 1, 1),
-                (&self.profiles, 0, 1, 2, 1),
-                (&self.mic, 2, 1, 1, 1),
-                (&self.eq, 0, 2, 2, 1),
-                (&self.surround, 2, 2, 1, 2),
+                (&self.mic, 2, 0, 1, 1),
+                (&self.eq, 0, 1, 2, 1),
+                (&self.meter, 2, 1, 1, 1),
+                (&self.profiles, 0, 2, 2, 1),
+                (&self.surround, 2, 2, 1, 3),
                 (&z, 0, 3, 2, 1),
                 (&self.gk, 0, 4, 1, 1),
                 (&self.opt, 1, 4, 1, 1),
-                (&self.viz, 2, 4, 1, 1),
             ],
         };
         for (w, c, r, span, h) in place {
@@ -376,6 +375,8 @@ impl Ui {
         // Surround, microphone, profiles, custom EQ presets
         let more = More::new();
         let meter = meterui::MeterUi::new();
+        // the audio visualizer sits with the two lighting zones (zone cards are inserted before it)
+        zones_box.append(&more.viz_card);
         eqc.append(&more.eq_row);
         header.insert_child_after(&more.header_toggle, Some(&brand));
 
@@ -394,7 +395,7 @@ impl Ui {
             surround: more.surround_card.clone().upcast(),
             mic: more.mic_card.clone().upcast(),
             zones: zones_box.clone(),
-            viz: more.viz_card.clone().upcast(),
+
             gk: gk.upcast(),
             opt: opt.upcast(),
             meter: meter.card.clone().upcast(),
@@ -830,7 +831,7 @@ impl Ui {
         c.append(&color_row);
         c.append(&speed_row);
         c.append(&intensity_row);
-        self.zones_box.append(&c);
+        c.insert_before(&self.zones_box, Some(&self.more.viz_card));
 
         let zu = ZoneUi {
             index,
