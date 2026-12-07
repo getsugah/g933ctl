@@ -295,7 +295,9 @@ impl Headset {
         let f = Self::idx(self.idx_eq, F_EQ)?;
         self.probe()?;
         let info = self.eq.clone().unwrap_or_default();
-        let mut p = vec![0x02];
+        // First byte, measured with the headset's mic: 0x00 = apply only, 0x01 = apply and
+        // store, 0x02 = store only (no audible effect). fn2 reads back the stored gains only.
+        let mut p = vec![0x01];
         for i in 0..info.bands.len() {
             p.push(gains.get(i).copied().unwrap_or(0).clamp(info.min_db, info.max_db) as u8);
         }

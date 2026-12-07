@@ -19,7 +19,7 @@ Les réglages sont enregistrés dans `~/.config/g933ctl/config.json`.
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.1.0-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.1.1-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
@@ -57,7 +57,7 @@ Relevé sur un G933 (firmware « U  » 98.01.0024). Les index de fonction sont r
 |---|---|---|
 | 0x1F20 ADC | 8 | fn0 → tension mV (BE), drapeaux (bit1 = en charge) ; envoyée aussi spontanément toutes les ~9 s |
 | 0x8300 Sidetone | 7 | fn0 lire, fn1 `[niveau 0-100]` |
-| 0x8310 Égaliseur | 6 | fn0 info (10 bandes, ±12), fn1 fréquences, fn2 gains, fn3 `[0x02, 10 gains signés]` |
+| 0x8310 Égaliseur | 6 | fn0 info (10 bandes, ±12), fn1 fréquences, fn2 gains **enregistrés**, fn3 `[mode, 10 gains signés]` — mode 0x00 = appliquer, 0x01 = appliquer + enregistrer, 0x02 = enregistrer seulement (inaudible) |
 | 0x8070 LED | 4 | 2 zones (2 = logo, 1 = bandes) ; fn1/fn2 description, fn3 `[zone, effet, 10 paramètres, 0]`, fn14 lecture |
 | 0x8010 Touches G | 5 | fn0 nombre (3), fn2 `[1]` détourner vers le logiciel |
 
