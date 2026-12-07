@@ -31,6 +31,8 @@ pub struct Config {
     /// Named profiles, optionally switched on automatically when a game runs.
     pub profiles: Vec<Profile>,
     pub auto_profiles: bool,
+    /// Audio visualizer on the LEDs (LIGHTSYNC-like).
+    pub viz: crate::viz::VizConfig,
     /// Profile in use (None = the default settings).
     pub active_profile: Option<String>,
     /// The default settings, kept while a profile is active.

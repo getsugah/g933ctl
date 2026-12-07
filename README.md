@@ -13,6 +13,7 @@ et probablement le G935 (`046d:0a87`, non testé) : interface GTK4 / libadwaita 
 | Surround virtuel 7.1 | sortie PipeWire « G933 Surround 7.1 » (HRIR MIT KEMAR), niveau par enceinte, mode Jeux / films ou Musique (avant en direct, arrière et côtés spatialisés) — l'équivalent du DTS Headphone:X de G HUB |
 | Micro | volume, réduction de bruit et gain automatique (WebRTC, PipeWire) |
 | Éclairage | logo G et bandes latérales séparément : éteint, fixe, respiration, arc-en-ciel ; couleur, durée du cycle, luminosité |
+| Éclairage audio | façon LIGHTSYNC : les LED suivent le son joué (Pulsation, ou Spectre : graves rouges, voix vertes, aigus bleus), couleur et sensibilité réglables |
 | Profils | réglages nommés (sidetone, EQ, éclairage, surround), bascule automatique quand un jeu tourne |
 | Touches G1-G3 | actions prêtes (lecture/pause, pistes, volume, couper le micro, surround, profil suivant, EQ suivant, éclairage on/off) ou commande libre — *événements à confirmer sur le matériel* |
 | Arrière-plan | réglages réappliqués à chaque allumage du casque, démarrage à l'ouverture de session ; icône dans la zone de notification (batterie, surround, profil, **Quitter**) ; redémarrage automatique après une mise à jour du paquet |
@@ -24,15 +25,21 @@ Les réglages sont enregistrés dans `~/.config/g933ctl/config.json`. Le surroun
 micro sont des configurations PipeWire (`~/.config/pipewire/filter-chain.conf.d/g933ctl-*.conf`)
 lancées par `filter-chain.service` : ils restent actifs même application fermée. Activer / désactiver ne fait que changer la sortie (ou l'entrée) par défaut : la lecture en cours suit sans coupure. `g933ctl surround remove` retire complètement le filtre.
 
-## Installation (Fedora)
+L'interface s'adapte à la largeur de la fenêtre : une, deux ou trois colonnes.
+
+## Installation
+
+Paquets dans les [releases](../../releases) :
 
 ```sh
-sudo dnf install ./g933ctl-0.2.4-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.3.0-1.x86_64.rpm      # Fedora 44+
+sudo apt install ./g933ctl_0.3.0-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
 ```
 
-Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
+Les paquets installent une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
 connecté : pas besoin de `sudo`. Si l'application dit « accès refusé », débranchez puis
-rebranchez le dongle.
+rebranchez le dongle. Sous GNOME, l'icône de la zone de notification demande l'extension
+AppIndicator.
 
 ## Commande en ligne
 
@@ -66,6 +73,7 @@ Le surround utilise les mesures du mannequin KEMAR du MIT : Bill Gardner et Keit
 ```sh
 cargo build --release                 # dépend de gtk4-devel et libadwaita-devel
 packaging/build-fedora.sh 44          # binaire compilé dans un conteneur Fedora + .rpm
+packaging/build-deb.sh                # binaire compilé dans un conteneur Ubuntu 24.04 + .deb
 ```
 
 ## Protocole (HID++ 2.0, report 0x11, index d'appareil 0xFF)

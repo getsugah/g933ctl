@@ -1,6 +1,6 @@
 [package]
 name = "g933ctl"
-version = "0.2.4"
+version = "0.3.0"
 edition = "2021"
 description = "All-in-one control app for the Logitech G933 wireless headset (battery, sidetone, equalizer, lighting, G-keys)"
 license = "GPL-3.0-or-later"
@@ -25,6 +25,29 @@ serde_json = "1"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 ksni = { version = "0.3.8", features = ["blocking"] }
+
+[package.metadata.deb]
+maintainer = "getsugah <145899987+getsugah@users.noreply.github.com>"
+copyright = "2026, getsugah; HRTF data: MIT Media Lab KEMAR measurements (Gardner & Martin, 1994)"
+license-file = ["LICENSE", "0"]
+section = "sound"
+priority = "optional"
+# written by hand so one package fits Ubuntu 24.04+ / Debian 13+ (not derived from the build host)
+depends = "libc6 (>= 2.39), libgcc-s1, libgtk-4-1 (>= 4.12), libadwaita-1-0 (>= 1.5), libglib2.0-0t64 | libglib2.0-0, libcairo2, libpango-1.0-0, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, pipewire-bin, wireplumber"
+recommends = "playerctl"
+extended-description = """\
+One application for the Logitech G933 / G935 wireless headset: battery, sidetone, \
+10-band hardware equalizer, lighting, LIGHTSYNC-like audio visualizer, G-keys, profiles \
+switched by game, virtual 7.1 surround and microphone noise reduction (PipeWire)."""
+assets = [
+    ["target/release/g933ctl", "usr/bin/", "755"],
+    ["packaging/70-g933ctl.rules", "usr/lib/udev/rules.d/", "644"],
+    ["packaging/io.github.getsugah.g933ctl.desktop", "usr/share/applications/", "644"],
+    ["packaging/io.github.getsugah.g933ctl.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["data/hrir-kemar-7.1.wav", "usr/share/g933ctl/", "644"],
+    ["README.md", "usr/share/doc/g933ctl/", "644"],
+]
+maintainer-scripts = "packaging/debian/"
 
 [package.metadata.generate-rpm]
 summary = "All-in-one control app for the Logitech G933 / G935 wireless headset"

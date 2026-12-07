@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ] && command -v udevadm >/dev/null 2>&1; then
+    # apply the uaccess rule to a dongle that is already plugged in
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=hidraw --action=change || true
+fi
+#DEBHELPER#

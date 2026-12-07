@@ -27,8 +27,7 @@ Commandes :
   surround hrir <fichier.wav|kemar>  signature : fichier HeSuVi 14 canaux, ou KEMAR inclus
   surround mode jeux|musique     musique : avant gauche/droite/centre en direct, seuls
                                  l'arrière et les côtés sont spatialisés
-  surround remove                retire complètement le filtre
-  mic volume [0-150]             volume du micro
+  surround remove                retire complètement le filtre  mic volume [0-150]             volume du micro
   mic denoise on|off             réduction de bruit (source « G933 Micro (réduction de bruit) »)
   mic agc on|off                 réglage automatique du gain du micro
   features                       liste brute des fonctions HID++
@@ -214,6 +213,21 @@ pub fn run(args: &[String]) -> Result<()> {
             if cfg.surround.enabled {
                 audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
             }
+        }
+        ["debug-viz", secs] => {
+            let a = g933ctl::viz::Analyzer::start(1.0);
+            let cfg = g933ctl::viz::VizConfig { mode: g933ctl::viz::VizMode::Spectrum, ..Default::default() };
+            let end = std::time::Instant::now() + Duration::from_secs(num(Some(&secs.to_string()), 5));
+            while std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(200));
+                let l = *a.levels.lock().unwrap();
+                let (logo, strips) = g933ctl::viz::colors(&cfg, &l);
+                println!(
+                    "niveau {:.2} graves {:.2} médiums {:.2} aigus {:.2} → logo #{logo:06x} bandes #{strips:06x}",
+                    l.level, l.bass, l.mid, l.treble
+                );
+            }
+            return Ok(());
         }
         ["surround", "remove"] => {
             cfg.surround.enabled = false;

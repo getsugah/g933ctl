@@ -5,6 +5,7 @@ use crate::audio::{self, MicFx, Surround};
 use crate::config::{Config, EqPreset, Profile, PRESETS};
 use crate::g933::{self, Battery, EffectKind, EqInfo, Event, Headset, Light};
 use crate::hidpp::Error;
+use crate::viz::{Analyzer, VizMode};
 use serde::Serialize;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -71,6 +72,8 @@ pub enum Cmd {
     /// Switch to a profile, or back to the default settings (None).
     UseProfile(Option<String>),
     AutoProfiles(bool),
+    /// Audio visualizer settings.
+    Viz(crate::viz::VizConfig),
     /// Run a G-key style action ("@surround", a shell command, …).
     Action(String),
 }
@@ -93,7 +96,21 @@ pub fn spawn() -> (Shared, Sender<Cmd>) {
     let s = shared.clone();
     std::thread::Builder::new()
         .name("g933-device".into())
-        .spawn(move || Worker { shared: s, rx, audio: atx, cfg, lights_off: None, last_proc_scan: Instant::now() }.run())
+        .spawn(move || {
+            let viz = (cfg.viz.mode != VizMode::Off).then(|| Analyzer::start(cfg.viz.sensitivity));
+            Worker {
+                shared: s,
+                rx,
+                audio: atx,
+                cfg,
+                lights_off: None,
+                last_proc_scan: Instant::now(),
+                viz,
+                viz_sent: (u32::MAX, u32::MAX),
+                viz_next: Instant::now(),
+            }
+            .run()
+        })
         .unwrap();
     (shared, tx)
 }
@@ -138,11 +155,18 @@ struct Worker {
     /// Lighting saved by the "@lights" action while the LEDs are switched off.
     lights_off: Option<Vec<(u8, Light)>>,
     last_proc_scan: Instant,
+    /// Running audio analysis when the visualizer is on.
+    viz: Option<Analyzer>,
+    /// Last colours sent (logo, strips) and when the next frame is due.
+    viz_sent: (u32, u32),
+    viz_next: Instant,
 }
 
 const BATTERY_POLL: Duration = Duration::from_secs(30);
 const OFF_POLL: Duration = Duration::from_secs(2);
 const PROC_SCAN: Duration = Duration::from_secs(3);
+/// At most 25 LED frames per second (each zone write is one HID++ request over the air).
+const VIZ_FRAME: Duration = Duration::from_millis(40);
 
 impl Worker {
     fn snap(&self) -> std::sync::MutexGuard<'_, Snapshot> {
@@ -265,7 +289,14 @@ impl Worker {
                 self.last_proc_scan = Instant::now();
                 self.auto_profile(on.then_some(&mut h));
             }
-            match h.events(Duration::from_millis(100)) {
+            if on && self.viz.is_some() && Instant::now() >= self.viz_next {
+                self.viz_next = Instant::now() + VIZ_FRAME;
+                if let Err(e) = self.viz_frame(&mut h) {
+                    self.snap().error = Some(e.to_string());
+                }
+            }
+            let wait = if self.viz.is_some() { Duration::from_millis(10) } else { Duration::from_millis(100) };
+            match h.events(wait) {
                 Ok(evs) => {
                     for ev in evs {
                         match ev {
@@ -296,6 +327,7 @@ impl Worker {
     /// Headset just turned on: read capabilities, apply saved settings, publish state.
     fn connected(&mut self, h: &mut Headset) -> crate::hidpp::Result<()> {
         h.probe()?;
+        self.viz_sent = (u32::MAX, u32::MAX);
         let name = h.name().unwrap_or_default();
         if let Some(v) = self.cfg.sidetone {
             h.set_sidetone(v)?;
@@ -425,6 +457,23 @@ impl Worker {
             }
             Cmd::UseProfile(p) => self.use_profile(h.as_deref_mut(), p)?,
             Cmd::AutoProfiles(b) => self.cfg.auto_profiles = b,
+            Cmd::Viz(v) => {
+                let restart = v.mode == VizMode::Off || v.sensitivity != self.cfg.viz.sensitivity;
+                self.cfg.viz = v;
+                if restart {
+                    self.viz = None;
+                }
+                if self.cfg.viz.mode != VizMode::Off && self.viz.is_none() {
+                    self.viz = Some(Analyzer::start(self.cfg.viz.sensitivity));
+                }
+                self.viz_sent = (u32::MAX, u32::MAX);
+                if self.cfg.viz.mode == VizMode::Off {
+                    // give the LEDs their normal lighting back
+                    if let Some(h) = h.as_deref_mut() {
+                        self.push_settings(h)?;
+                    }
+                }
+            }
             Cmd::Action(a) => {
                 self.save();
                 return self.action(h, &a);
@@ -571,6 +620,30 @@ impl Worker {
                 Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
                 Err(e) => eprintln!("« {cmd} » n'a pas pu être lancé : {e}"),
             },
+        }
+        Ok(())
+    }
+
+    /// One visualizer frame: compute the colours and send the zones that changed.
+    fn viz_frame(&mut self, h: &mut Headset) -> crate::hidpp::Result<()> {
+        let Some(a) = &self.viz else { return Ok(()) };
+        let lv = *a.levels.lock().unwrap();
+        let (logo, strips) = crate::viz::colors(&self.cfg.viz, &lv);
+        let zones = self.snap().zones.clone();
+        for z in zones {
+            let (c, last) = match z.key.as_str() {
+                "logo" => (logo, self.viz_sent.0),
+                _ => (strips, self.viz_sent.1),
+            };
+            if last != u32::MAX && crate::viz::color_delta(c, last) < 6 {
+                continue;
+            }
+            h.set_light(z.index, &Light { effect: EffectKind::Static, color: c, ..Light::default() })?;
+            if z.key == "logo" {
+                self.viz_sent.0 = c;
+            } else {
+                self.viz_sent.1 = c;
+            }
         }
         Ok(())
     }

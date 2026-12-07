@@ -121,8 +121,85 @@ struct ZoneUi {
     deb: Debounce,
 }
 
+/// The dashboard cards and how they are placed for 1, 2 or 3 columns.
+struct Layout {
+    grid: gtk::Grid,
+    cols: Cell<u32>,
+    bat: gtk::Widget,
+    side: gtk::Widget,
+    profiles: gtk::Widget,
+    eq: gtk::Widget,
+    surround: gtk::Widget,
+    mic: gtk::Widget,
+    /// Holds the two lighting zone cards side by side (stacked in one column).
+    zones: gtk::Box,
+    viz: gtk::Widget,
+    gk: gtk::Widget,
+    opt: gtk::Widget,
+}
+
+impl Layout {
+    /// Columns for a given content width.
+    fn cols_for(width: i32) -> u32 {
+        match width {
+            w if w < 900 => 1,
+            w if w < 1650 => 2,
+            _ => 3,
+        }
+    }
+
+    fn apply(&self, cols: u32) {
+        if self.cols.replace(cols) == cols {
+            return;
+        }
+        while let Some(c) = self.grid.first_child() {
+            self.grid.remove(&c);
+        }
+        let z: gtk::Widget = self.zones.clone().upcast();
+        self.zones.set_orientation(if cols == 1 { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+        // (widget, column, row, width, height)
+        let place: Vec<(&gtk::Widget, i32, i32, i32, i32)> = match cols {
+            1 => [&self.bat, &self.side, &self.profiles, &self.eq, &self.surround, &self.mic, &z, &self.viz, &self.gk, &self.opt]
+                .into_iter()
+                .enumerate()
+                .map(|(i, w)| (w, 0, i as i32, 1, 1))
+                .collect(),
+            2 => vec![
+                (&self.bat, 0, 0, 1, 1),
+                (&self.side, 1, 0, 1, 1),
+                (&self.profiles, 0, 1, 2, 1),
+                (&self.eq, 0, 2, 2, 1),
+                (&self.surround, 0, 3, 1, 1),
+                (&self.mic, 1, 3, 1, 1),
+                (&z, 0, 4, 2, 1),
+                (&self.viz, 0, 5, 1, 1),
+                (&self.gk, 1, 5, 1, 1),
+                (&self.opt, 0, 6, 2, 1),
+            ],
+            // dashboard: two wide columns on the left, a column of audio cards on the right
+            _ => vec![
+                (&self.bat, 0, 0, 1, 1),
+                (&self.side, 1, 0, 1, 1),
+                (&self.profiles, 0, 1, 2, 1),
+                (&self.eq, 0, 2, 2, 1),
+                (&z, 0, 3, 2, 1),
+                (&self.gk, 0, 4, 1, 1),
+                (&self.opt, 1, 4, 1, 1),
+                (&self.mic, 2, 0, 1, 1),
+                (&self.surround, 2, 1, 1, 2),
+                (&self.viz, 2, 3, 1, 2),
+            ],
+        };
+        for (w, c, r, span, h) in place {
+            self.grid.attach(w, c, r, span, h);
+        }
+    }
+}
+
 struct Ui {
     window: adw::ApplicationWindow,
+    layout: Layout,
+    scroll: gtk::ScrolledWindow,
     tx: Sender<Cmd>,
     shared: Shared,
     /// True while the UI is being filled from a snapshot (signals must not send commands).
@@ -300,20 +377,26 @@ impl Ui {
         grid.set_row_spacing(16);
         grid.set_column_spacing(16);
         grid.set_column_homogeneous(true);
-        grid.attach(&bat, 0, 0, 1, 1);
-        grid.attach(&sidec, 1, 0, 1, 1);
-        grid.attach(&more.profiles_card, 0, 1, 2, 1);
-        grid.attach(&eqc, 0, 2, 2, 1);
-        grid.attach(&more.surround_card, 0, 3, 1, 1);
-        grid.attach(&more.mic_card, 1, 3, 1, 1);
-        grid.attach(&zones_box, 0, 4, 2, 1);
-        grid.attach(&gk, 0, 5, 1, 1);
-        grid.attach(&opt, 1, 5, 1, 1);
+        let layout = Layout {
+            grid: grid.clone(),
+            cols: Cell::new(0),
+            bat: bat.upcast(),
+            side: sidec.clone().upcast(),
+            profiles: more.profiles_card.clone().upcast(),
+            eq: eqc.clone().upcast(),
+            surround: more.surround_card.clone().upcast(),
+            mic: more.mic_card.clone().upcast(),
+            zones: zones_box.clone(),
+            viz: more.viz_card.clone().upcast(),
+            gk: gk.upcast(),
+            opt: opt.upcast(),
+        };
+        layout.apply(2);
         let main = gtk::Box::new(gtk::Orientation::Vertical, 18);
         main.add_css_class("dash");
         main.append(&header);
         main.append(&grid);
-        let clamp = adw::Clamp::builder().maximum_size(1180).child(&main).build();
+        let clamp = adw::Clamp::builder().maximum_size(2200).child(&main).build();
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build();
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
@@ -341,6 +424,8 @@ impl Ui {
 
         let ui = Rc::new(Ui {
             window,
+            layout,
+            scroll: scroll.clone(),
             tx,
             shared,
             filling: Cell::new(false),
@@ -478,6 +563,10 @@ impl Ui {
 
         let u = ui.clone();
         glib::timeout_add_local(Duration::from_millis(200), move || {
+            let w = u.scroll.width();
+            if w > 0 {
+                u.layout.apply(Layout::cols_for(w));
+            }
             u.refresh();
             while let Ok(ev) = u.tray_rx.try_recv() {
                 match ev {

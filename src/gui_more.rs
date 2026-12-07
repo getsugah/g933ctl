@@ -5,11 +5,17 @@ use adw::prelude::*;
 use g933ctl::audio::{MicFx, Surround, SPEAKERS};
 use g933ctl::config::PRESETS;
 use g933ctl::service::{Cmd, Snapshot};
+use g933ctl::viz::{VizConfig, VizMode};
 use gtk::glib;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 pub struct More {
+    pub viz_card: gtk::Box,
+    viz_tiles: Vec<(VizMode, gtk::Button)>,
+    viz_color: gtk::ColorDialogButton,
+    viz_sens: gtk::Scale,
+    viz_deb: Debounce,
     pub surround_card: gtk::Box,
     pub mic_card: gtk::Box,
     pub profiles_card: gtk::Box,
@@ -74,6 +80,32 @@ fn csv(s: &str) -> Vec<String> {
 
 impl More {
     pub fn new() -> Self {
+        // Audio visualizer
+        let (vc, _) = card("Éclairage audio (LIGHTSYNC)", "accent-teal");
+        vc.append(&label("Les LED suivent ce que joue la sortie audio : musique, jeux, films. Votre éclairage habituel revient quand c'est éteint.", "muted wrap"));
+        let vt = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        vt.add_css_class("tiles");
+        vt.set_homogeneous(true);
+        let mut viz_tiles = Vec::new();
+        for (m, l) in [(VizMode::Off, "Éteint"), (VizMode::Pulse, "Pulsation"), (VizMode::Spectrum, "Spectre")] {
+            let t = tile(l);
+            vt.append(&t);
+            viz_tiles.push((m, t));
+        }
+        vc.append(&vt);
+        vc.append(&label("Pulsation : tout bat au rythme, dans votre couleur. Spectre : le logo bat sur les basses, les bandes passent du rouge (graves) au vert (voix) et au bleu (aigus).", "muted wrap"));
+        let crow = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let cl = label("Couleur", "row-title");
+        cl.set_hexpand(true);
+        let viz_color = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::builder().with_alpha(false).build()));
+        crow.append(&cl);
+        crow.append(&viz_color);
+        vc.append(&crow);
+        vc.append(&label("Sensibilité", "row-title"));
+        let viz_sens = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.5, 2.0, 0.1);
+        viz_sens.set_draw_value(false);
+        vc.append(&viz_sens);
+
         // Surround
         let (sc, _) = card("Surround virtuel 7.1", "accent-orange");
         sc.append(&label(
@@ -210,6 +242,11 @@ impl More {
         eq_row.append(&eq_delete);
 
         Self {
+            viz_card: vc,
+            viz_tiles,
+            viz_color,
+            viz_sens,
+            viz_deb: Debounce::default(),
             surround_card: sc,
             mic_card: mc,
             profiles_card: pc,
@@ -254,6 +291,34 @@ impl More {
 
     pub fn connect(ui: &Rc<Ui>) {
         let m = &ui.more;
+        // Visualizer
+        fn send_viz(u: &Rc<Ui>, f: impl FnOnce(&mut VizConfig)) {
+            let mut v = More::cfg(u).viz;
+            f(&mut v);
+            u.send(Cmd::Viz(v));
+        }
+        for (mode, t) in &m.viz_tiles {
+            let (u, mode) = (ui.clone(), *mode);
+            t.connect_clicked(move |_| send_viz(&u, |v| v.mode = mode));
+        }
+        let u = ui.clone();
+        m.viz_color.connect_rgba_notify(move |b| {
+            if u.filling.get() {
+                return;
+            }
+            let c = super::from_rgba(&b.rgba());
+            let u2 = u.clone();
+            u.more.viz_deb.run(150, move || send_viz(&u2, |v| v.color = c));
+        });
+        let u = ui.clone();
+        m.viz_sens.connect_value_changed(move |s| {
+            if u.filling.get() {
+                return;
+            }
+            let x = s.value() as f32;
+            let u2 = u.clone();
+            u.more.viz_deb.run(300, move || send_viz(&u2, |v| v.sensitivity = x));
+        });
         // Surround
         fn set_enabled(u: &Rc<Ui>, on: bool) {
             let mut sur: Surround = More::cfg(u).surround;
@@ -411,6 +476,19 @@ impl More {
         let c = &s.cfg;
         let a = &s.audio;
         let changed = |f: &dyn Fn(&Snapshot) -> String| first || prev.map_or(true, |p| f(p) != f(s));
+
+        // Visualizer
+        if changed(&|p| format!("{:?}", p.cfg.viz)) {
+            for (mode, t) in &m.viz_tiles {
+                if *mode == c.viz.mode {
+                    t.add_css_class("on");
+                } else {
+                    t.remove_css_class("on");
+                }
+            }
+            m.viz_color.set_rgba(&super::rgba(c.viz.color));
+            m.viz_sens.set_value(c.viz.sensitivity as f64);
+        }
 
         // Surround
         if changed(&|p| format!("{:?}{:?}", p.cfg.surround, p.audio.surround_running)) {

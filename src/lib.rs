@@ -5,3 +5,4 @@ pub mod config;
 pub mod g933;
 pub mod hidpp;
 pub mod service;
+pub mod viz;
