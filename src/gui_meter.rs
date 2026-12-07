@@ -36,7 +36,7 @@ impl MeterUi {
         area.set_hexpand(true);
         c.append(&area);
         c.append(&label(
-            "Entrées : les 8 canaux reçus par « G933 Surround 7.1 ». Sortie : ce qui part vers le casque. Barre = niveau moyen, trait = crête, repère = crête maintenue. Rouge = 0 dBFS atteint (saturation).",
+            "Entrées : les 8 canaux reçus par « G933 Surround 7.1 ». Sortie : ce qui part vers le casque. Barre = niveau moyen, trait = crête, repère = crête maintenue. Sortie au-dessus de 0 dBFS = saturation réelle (rouge) : baissez la préamplification du surround. Entrée au-dessus de 0 dBFS = simple dépassement (orange), sans conséquence.",
             "muted wrap",
         ));
         Self { card: c, area, info, reset, meter: RefCell::new(None) }
@@ -83,12 +83,19 @@ impl MeterUi {
             None => "Mesure arrêtée (fenêtre cachée ou casque absent de PipeWire)".to_string(),
             Some(m) => {
                 let outs = m.outputs.lock().unwrap().clone();
-                let ins = m.inputs.lock().unwrap().clone();
-                let clips: u64 = outs.iter().chain(ins.iter()).map(|c| c.clips).sum();
+                // only the headset output really clips (float -> 16-bit); input overs are
+                // absorbed by the float filter
+                let events: u64 = outs.iter().map(|c| c.clip_events).sum();
+                let worst = outs.iter().map(|c| c.max_db).fold(FLOOR_DB, f32::max);
                 let hold = outs.iter().map(|c| c.hold_db).fold(FLOOR_DB, f32::max);
                 let marge = if hold <= FLOOR_DB { "—".to_string() } else { format!("{:.1} dB", -hold) };
+                let sat = if events == 0 {
+                    "aucune saturation casque".to_string()
+                } else {
+                    format!("{events} saturation{} casque (max {worst:+.1} dBFS)", if events > 1 { "s" } else { "" })
+                };
                 let src = if m.targets().0.is_some() { "" } else { " · surround non chargé : entrées non mesurées" };
-                format!("Marge : {marge} · Saturations : {clips}{src}")
+                format!("Marge : {marge} · {sat}{src}")
             }
         };
         self.info.set_text(&txt);
@@ -128,7 +135,9 @@ fn draw(cr: &gtk::cairo::Context, w: f64, h: f64, ins: &[Chan], outs: &[Chan]) {
     let slots = 8.0 + 1.5 + 2.0;
     let slot = (w - left_pad) / slots;
     let bar = (slot * 0.55).min(34.0);
-    let draw_one = |i: f64, name: &str, c: Option<&Chan>| {
+    let draw_one = |i: f64, name: &str, c: Option<&Chan>, output: bool| {
+        // input overs are harmless (float filter): orange; output clipping is real: red
+        let (lr, lg, lb) = if output { (1.0, 0.23, 0.19) } else { (1.0, 0.54, 0.16) };
         let x = left_pad + slot * i + (slot - bar) / 2.0;
         // trough
         cr.set_source_rgba(0.14, 0.20, 0.24, 1.0);
@@ -158,7 +167,7 @@ fn draw(cr: &gtk::cairo::Context, w: f64, h: f64, ins: &[Chan], outs: &[Chan]) {
             }
             // clip lamp
             if c.clips > 0 {
-                cr.set_source_rgba(1.0, 0.23, 0.19, 1.0);
+                cr.set_source_rgba(lr, lg, lb, 1.0);
                 cr.rectangle(x, top - 6.0, bar, 5.0);
                 let _ = cr.fill();
             }
@@ -171,7 +180,7 @@ fn draw(cr: &gtk::cairo::Context, w: f64, h: f64, ins: &[Chan], outs: &[Chan]) {
         let _ = cr.show_text(name);
         if let Some(c) = c {
             let sub = if c.clips > 0 {
-                format!("{} sat.", c.clips)
+                if output { format!("{} sat.", c.clip_events) } else { format!("{} dépass.", c.clip_events) }
             } else if c.silent {
                 "silence".into()
             } else {
@@ -179,7 +188,7 @@ fn draw(cr: &gtk::cairo::Context, w: f64, h: f64, ins: &[Chan], outs: &[Chan]) {
             };
             cr.set_font_size(9.0);
             if c.clips > 0 {
-                cr.set_source_rgba(1.0, 0.35, 0.3, 1.0);
+                cr.set_source_rgba(lr, lg + 0.12, lb + 0.11, 1.0);
             } else {
                 cr.set_source_rgba(0.72, 0.77, 0.80, 0.9);
             }
@@ -189,10 +198,10 @@ fn draw(cr: &gtk::cairo::Context, w: f64, h: f64, ins: &[Chan], outs: &[Chan]) {
         }
     };
     for (i, n) in IN_NAMES.iter().enumerate() {
-        draw_one(i as f64, n, ins.get(i));
+        draw_one(i as f64, n, ins.get(i), false);
     }
     for (i, n) in OUT_NAMES.iter().enumerate() {
-        draw_one(9.5 + i as f64, n, outs.get(i));
+        draw_one(9.5 + i as f64, n, outs.get(i), true);
     }
     // group captions
     cr.set_font_size(10.0);

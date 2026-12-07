@@ -23,6 +23,11 @@ pub struct Chan {
     hold_at: Instant,
     /// Samples at or above full scale since the last reset.
     pub clips: u64,
+    /// Clipping episodes (runs of 50 ms blocks with overs) since the last reset.
+    pub clip_events: u64,
+    /// Highest peak since the last reset (dBFS), to show how far above 0 dBFS it went.
+    pub max_db: f32,
+    clipping: bool,
     /// Nothing but exact zeros for more than a second.
     pub silent: bool,
     last_signal: Instant,
@@ -31,7 +36,18 @@ pub struct Chan {
 impl Default for Chan {
     fn default() -> Self {
         let now = Instant::now();
-        Self { rms_db: FLOOR_DB, peak_db: FLOOR_DB, hold_db: FLOOR_DB, hold_at: now, clips: 0, silent: true, last_signal: now }
+        Self {
+            rms_db: FLOOR_DB,
+            peak_db: FLOOR_DB,
+            hold_db: FLOOR_DB,
+            hold_at: now,
+            clips: 0,
+            clip_events: 0,
+            max_db: FLOOR_DB,
+            clipping: false,
+            silent: true,
+            last_signal: now,
+        }
     }
 }
 
@@ -131,6 +147,11 @@ fn analyse(buf: &[u8], channels: usize, out: &Mutex<Vec<Chan>>) {
             ch.hold_db = (ch.hold_db - 20.0 * BLOCK as f32 / RATE as f32).max(ch.peak_db);
         }
         ch.clips += clips[c];
+        if clips[c] > 0 && !ch.clipping {
+            ch.clip_events += 1;
+        }
+        ch.clipping = clips[c] > 0;
+        ch.max_db = ch.max_db.max(ch.peak_db);
         if nonzero[c] {
             ch.last_signal = now;
         }
@@ -169,7 +190,32 @@ impl Meter {
         for m in [&self.inputs, &self.outputs] {
             for c in m.lock().unwrap().iter_mut() {
                 c.clips = 0;
+                c.clip_events = 0;
+                c.max_db = FLOOR_DB;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(v: f32) -> Vec<u8> {
+        // 2 channels: left = v, right = silence
+        (0..BLOCK).flat_map(|_| [v.to_le_bytes(), 0f32.to_le_bytes()]).flatten().collect()
+    }
+
+    #[test]
+    fn consecutive_clipping_blocks_are_one_episode() {
+        let out = Mutex::new(vec![Chan::default(); 2]);
+        for v in [0.5, 1.25, 1.1, 0.5, 1.02, 0.3] {
+            analyse(&block(v), 2, &out);
+        }
+        let c = out.lock().unwrap()[0];
+        assert_eq!(c.clip_events, 2); // 1.25+1.1 = one episode, 1.02 = another
+        assert_eq!(c.clips, 3 * BLOCK as u64);
+        assert!((c.max_db - 20.0 * 1.25f32.log10()).abs() < 1e-3);
+        assert_eq!(out.lock().unwrap()[1].clip_events, 0);
     }
 }
