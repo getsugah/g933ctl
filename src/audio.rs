@@ -153,6 +153,10 @@ pub fn nodes() -> Vec<Node> {
 }
 
 fn is_g933(n: &Node) -> bool {
+    // test aid: treat another device as the headset (e.g. G933CTL_FAKE_HEADSET=iec958)
+    if let Ok(fake) = std::env::var("G933CTL_FAKE_HEADSET") {
+        return !fake.is_empty() && n.name.contains(&fake);
+    }
     let s = |k: &str| n.props[k].as_str().unwrap_or("").to_ascii_lowercase();
     (s("device.vendor.id") == "0x046d" && matches!(s("device.product.id").as_str(), "0x0a5b" | "0x0a87"))
         || n.name.contains("G933")
@@ -285,12 +289,13 @@ context.modules = [
     )
 }
 
+/// Surround on/off. The filter is installed once and stays loaded; switching only changes
+/// the default output, so PipeWire moves playing streams over without cutting them
+/// (restarting the filter made players lose their output and pause). The service is only
+/// restarted when the filter itself changes (first use, other HRIR file).
 pub fn apply_surround(s: &Surround) -> Result<(), String> {
     if !s.enabled {
-        let was = surround_conf().exists();
-        remove(&surround_conf())?;
-        if was {
-            reload_service()?;
+        if node_by_name(SURROUND_NODE).is_some() {
             set_default_headset("Audio/Sink");
         }
         return Ok(());
@@ -299,12 +304,38 @@ pub fn apply_surround(s: &Surround) -> Result<(), String> {
     let target = headset_node("Audio/Sink").map(|n| n.name).ok_or("sortie audio du casque introuvable : branchez le dongle")?;
     let (hrir, ch) = hrir_in_use(s)?;
     let text = surround_config(s, &hrir, ch, Some(&target));
-    if std::fs::read_to_string(surround_conf()).ok().as_deref() == Some(text.as_str()) && node_by_name(SURROUND_NODE).is_some() {
-        return Ok(());
+    let installed = std::fs::read_to_string(surround_conf()).ok();
+    // gains are changed live, so compare the configs without them
+    let same = installed.as_deref().map(strip_gains) == Some(strip_gains(&text));
+    if !same || node_by_name(SURROUND_NODE).is_none() {
+        write(&surround_conf(), &text)?;
+        reload_service()?;
     }
-    write(&surround_conf(), &text)?;
-    reload_service()?;
     set_default_when_ready(SURROUND_NODE)
+}
+
+fn strip_gains(conf: &str) -> String {
+    conf.lines().filter(|l| !l.contains("label = mixer")).collect::<Vec<_>>().join("\n")
+}
+
+/// Remove the surround filter completely (CLI `surround remove`).
+pub fn remove_surround() -> Result<(), String> {
+    if surround_conf().exists() {
+        set_default_headset("Audio/Sink");
+        remove(&surround_conf())?;
+        reload_service()?;
+    }
+    Ok(())
+}
+
+/// Name of the current default sink / source ("Audio/Sink" or "Audio/Source").
+pub fn default_node(class: &str) -> Option<String> {
+    let which = if class == "Audio/Sink" { "@DEFAULT_AUDIO_SINK@" } else { "@DEFAULT_AUDIO_SOURCE@" };
+    let out = wpctl(&["inspect", which]).ok()?;
+    out.lines().find_map(|l| {
+        let l = l.trim().trim_start_matches('*').trim();
+        l.strip_prefix("node.name = ").map(|v| v.trim_matches('"').to_string())
+    })
 }
 
 /// Change speaker levels on the running filter without restarting it (and save them in the
@@ -365,23 +396,21 @@ context.modules = [
     )
 }
 
+/// Same idea as the surround: turning processing off only switches the default source back
+/// to the raw microphone; the filter is rebuilt only when its options change.
 pub fn apply_mic(m: &MicFx) -> Result<(), String> {
     if !m.noise_reduction && !m.auto_gain {
-        let was = mic_conf().exists();
-        remove(&mic_conf())?;
-        if was {
-            reload_service()?;
+        if node_by_name(MIC_NODE).is_some() {
             set_default_headset("Audio/Source");
         }
         return Ok(());
     }
     let target = headset_node("Audio/Source").map(|n| n.name).ok_or("micro du casque introuvable : branchez le dongle")?;
     let text = mic_config(m, Some(&target));
-    if std::fs::read_to_string(mic_conf()).ok().as_deref() == Some(text.as_str()) && node_by_name(MIC_NODE).is_some() {
-        return Ok(());
+    if std::fs::read_to_string(mic_conf()).ok().as_deref() != Some(text.as_str()) || node_by_name(MIC_NODE).is_none() {
+        write(&mic_conf(), &text)?;
+        reload_service()?;
     }
-    write(&mic_conf(), &text)?;
-    reload_service()?;
     set_default_when_ready(MIC_NODE)
 }
 
@@ -414,8 +443,9 @@ pub fn status() -> Status {
     let ns = nodes();
     let mut s = Status { pipewire: !ns.is_empty(), ..Default::default() };
     s.headset = ns.iter().any(|n| n.class == "Audio/Sink" && is_g933(n) && !n.name.starts_with("g933ctl"));
-    s.surround_running = ns.iter().any(|n| n.name == SURROUND_NODE);
-    s.mic_running = ns.iter().any(|n| n.name == MIC_NODE);
+    // "running" = in use as the default device, not merely loaded
+    s.surround_running = ns.iter().any(|n| n.name == SURROUND_NODE) && default_node("Audio/Sink").as_deref() == Some(SURROUND_NODE);
+    s.mic_running = ns.iter().any(|n| n.name == MIC_NODE) && default_node("Audio/Source").as_deref() == Some(MIC_NODE);
     if let Some(src) = ns.iter().find(|n| n.class == "Audio/Source" && is_g933(n) && !n.name.starts_with("g933ctl")) {
         s.mic_volume = wpctl(&["get-volume", &src.id.to_string()])
             .ok()
@@ -427,6 +457,6 @@ pub fn status() -> Status {
 
 /// Toggle surround (used by the G-key action "surround").
 pub fn toggle_surround(s: &mut Surround) -> Result<(), String> {
-    s.enabled = node_by_name(SURROUND_NODE).is_none();
+    s.enabled = default_node("Audio/Sink").as_deref() != Some(SURROUND_NODE);
     apply_surround(s)
 }

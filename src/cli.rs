@@ -206,6 +206,10 @@ pub fn run(args: &[String]) -> Result<()> {
             cfg.surround.enabled = *v == "on";
             audio::apply_surround(&cfg.surround).map_err(audio_err)?;
         }
+        ["surround", "remove"] => {
+            cfg.surround.enabled = false;
+            audio::remove_surround().map_err(audio_err)?;
+        }
         ["surround", "hrir", f] => {
             cfg.surround.hrir = if *f == "kemar" { None } else { Some(audio::import_hrir(std::path::Path::new(f)).map_err(audio_err)?) };
             if cfg.surround.enabled {

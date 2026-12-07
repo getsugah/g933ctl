@@ -22,12 +22,12 @@ casque inutilisable) et le délai d'extinction automatique (absent du firmware d
 
 Les réglages sont enregistrés dans `~/.config/g933ctl/config.json`. Le surround et le filtre
 micro sont des configurations PipeWire (`~/.config/pipewire/filter-chain.conf.d/g933ctl-*.conf`)
-lancées par `filter-chain.service` : ils restent actifs même application fermée.
+lancées par `filter-chain.service` : ils restent actifs même application fermée. Activer / désactiver ne fait que changer la sortie (ou l'entrée) par défaut : la lecture en cours suit sans coupure. `g933ctl surround remove` retire complètement le filtre.
 
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.2.2-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.2.3-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur

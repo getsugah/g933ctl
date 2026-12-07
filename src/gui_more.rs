@@ -419,9 +419,9 @@ impl More {
         } else if a.surround_running {
             "Actif — sortie « G933 Surround 7.1 » sélectionnée".into()
         } else if c.surround.enabled {
-            "Activation…".into()
+            "Activation… (ou une autre sortie a été choisie dans les réglages du système)".into()
         } else {
-            "Inactif".into()
+            "Inactif — le son va directement au casque".into()
         };
         m.sur_status.set_text(&st);
         for (sc, _) in &m.sur_scales {
