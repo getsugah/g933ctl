@@ -32,12 +32,6 @@ pub struct Surround {
     pub preamp_db: f32,
     /// Compensate the level difference between the surround modes and plain stereo.
     pub level_match: bool,
-    /// Experimental "Musique Spatial" mode (Mid/Side); takes precedence over `music`.
-    pub spatial: bool,
-    /// Spatial mode: share of the Side signal sent to the virtual speakers (0..1).
-    pub ms_width: f32,
-    /// Spatial mode: part of that share going to the rear speakers instead of the sides (0..1).
-    pub ms_rear: f32,
     /// Level compensation in dB, computed at run time from the HRIR (not saved).
     #[serde(skip)]
     pub comp_db: f32,
@@ -53,9 +47,6 @@ impl Default for Surround {
             music: false,
             preamp_db: 0.0,
             level_match: false,
-            spatial: false,
-            ms_width: 0.6,
-            ms_rear: 0.4,
             comp_db: 0.0,
         }
     }
@@ -91,9 +82,6 @@ pub fn hrir_channel(channels: u16, speaker: usize, ear: usize) -> usize {
 /// - mixL / mixR: the 8 HRIR-convolved speakers (fronts muted in music mode)
 /// - dirL / dirR: direct path for music mode (input 1 = same-side front, 2 = centre at -3 dB)
 pub fn mixer_gains(s: &Surround) -> Vec<(String, usize, f32)> {
-    if s.spatial {
-        return spatial_gains(s);
-    }
     let mut v = Vec::new();
     for ear in ["L", "R"] {
         for (i, g) in s.gains.iter().enumerate() {
@@ -118,9 +106,6 @@ fn push_out_gains(v: &mut Vec<(String, usize, f32)>, s: &Surround) {
 }
 
 pub fn surround_config(s: &Surround, hrir: &str, channels: u16, target: Option<&str>) -> String {
-    if s.spatial {
-        return spatial_config(s, hrir, channels, target);
-    }
     let mut nodes = String::new();
     let mut links = String::new();
     let mut inputs = Vec::new();
@@ -191,121 +176,6 @@ context.modules = [
     )
 }
 
-// ── Experimental "Musique Spatial" (Mid/Side) mode ───────────────────
-//
-// With L = FL, R = FR, M = (L+R)/2, S = (L-R)/2 and w = ms_width, r = ms_rear:
-//   direct, left ear  = M + (1-w)·S = (1 - w/2)·L + (w/2)·R      (× FL level), + FC/√2
-//   direct, right ear = M - (1-w)·S = (w/2)·L + (1 - w/2)·R      (× FR level), + FC/√2
-//   w·S goes to the virtual side speakers (SL +, SR -) for (1-r), to the rear ones (RL +, RR -)
-//   for r, added to the SL/SR/RL/RR channels themselves, then HRIR-convolved as usual.
-// w = 0 gives the music mode's front behaviour. The front convolvers are not instantiated.
-
-const SPATIAL_SPK: [&str; 5] = ["LFE", "RL", "RR", "SL", "SR"];
-
-/// (input mixer, its source, sign of S) for the four surround speakers fed with the Side.
-const SPATIAL_IN: [(&str, &str, f32, bool); 4] =
-    [("inSL", "SL", 1.0, false), ("inSR", "SR", -1.0, false), ("inRL", "RL", 1.0, true), ("inRR", "RR", -1.0, true)];
-
-fn spatial_gains(s: &Surround) -> Vec<(String, usize, f32)> {
-    let w = s.ms_width.clamp(0.0, 1.0);
-    let r = s.ms_rear.clamp(0.0, 1.0);
-    let mut v = Vec::new();
-    for ear in ["L", "R"] {
-        for (k, sp) in SPATIAL_SPK.iter().enumerate() {
-            let idx = SPEAKERS.iter().position(|(n, _)| n == sp).unwrap();
-            v.push((format!("mix{ear}"), k + 1, s.gains[idx]));
-        }
-        let own = if ear == "L" { 0 } else { 1 };
-        v.push((format!("dir{ear}"), 1, s.gains[own] * (1.0 - w / 2.0)));
-        v.push((format!("dir{ear}"), 2, s.gains[own] * (w / 2.0)));
-        v.push((format!("dir{ear}"), 3, s.gains[2] * std::f32::consts::FRAC_1_SQRT_2));
-    }
-    for (m, _, sign, rear) in SPATIAL_IN {
-        let k = (w / 2.0) * if rear { r } else { 1.0 - r };
-        v.push((m.into(), 1, 1.0));
-        v.push((m.into(), 2, sign * k)); // from FL
-        v.push((m.into(), 3, -sign * k)); // from FR
-    }
-    push_out_gains(&mut v, s);
-    v
-}
-
-fn spatial_config(s: &Surround, hrir: &str, channels: u16, target: Option<&str>) -> String {
-    let mut nodes = String::new();
-    let mut links = String::new();
-    let mut inputs = Vec::new();
-    for (sp, _) in SPEAKERS.iter() {
-        nodes += &format!("            {{ type = builtin label = copy name = copy{sp} }}\n");
-        inputs.push(format!("\"copy{sp}:In\""));
-    }
-    for (m, sp, _, _) in SPATIAL_IN {
-        links += &format!("            {{ output = \"copy{sp}:Out\" input = \"{m}:In 1\" }}\n");
-        links += &format!("            {{ output = \"copyFL:Out\" input = \"{m}:In 2\" }}\n");
-        links += &format!("            {{ output = \"copyFR:Out\" input = \"{m}:In 3\" }}\n");
-    }
-    for (k, sp) in SPATIAL_SPK.iter().enumerate() {
-        let idx = SPEAKERS.iter().position(|(n, _)| n == sp).unwrap();
-        let src = SPATIAL_IN.iter().find(|(_, s2, _, _)| s2 == sp).map_or(format!("copy{sp}"), |(m, ..)| m.to_string());
-        for (e, ear) in ["L", "R"].iter().enumerate() {
-            nodes += &format!(
-                "            {{ type = builtin label = convolver name = conv{sp}_{ear} config = {{ filename = \"{hrir}\" channel = {} }} }}\n",
-                hrir_channel(channels, idx, e)
-            );
-            links += &format!("            {{ output = \"{src}:Out\" input = \"conv{sp}_{ear}:In\" }}\n");
-            links += &format!("            {{ output = \"conv{sp}_{ear}:Out\" input = \"mix{ear}:In {}\" }}\n", k + 1);
-        }
-    }
-    for (ear, own, other) in [("L", "FL", "FR"), ("R", "FR", "FL")] {
-        links += &format!("            {{ output = \"copy{own}:Out\" input = \"dir{ear}:In 1\" }}\n");
-        links += &format!("            {{ output = \"copy{other}:Out\" input = \"dir{ear}:In 2\" }}\n");
-        links += &format!("            {{ output = \"copyFC:Out\" input = \"dir{ear}:In 3\" }}\n");
-        links += &format!("            {{ output = \"mix{ear}:Out\" input = \"out{ear}:In 1\" }}\n");
-        links += &format!("            {{ output = \"dir{ear}:Out\" input = \"out{ear}:In 2\" }}\n");
-    }
-    let gains = spatial_gains(s);
-    for m in ["inSL", "inSR", "inRL", "inRR", "mixL", "mixR", "dirL", "dirR", "outL", "outR"] {
-        let c: String = gains.iter().filter(|(n, _, _)| n == m).map(|(_, i, g)| format!(" \"Gain {i}\" = {g:.4}")).collect();
-        nodes += &format!("            {{ type = builtin label = mixer name = {m} control = {{{c} }} }}\n");
-    }
-    let target = target.map(|t| format!("            target.object = \"{t}\"\n")).unwrap_or_default();
-    format!(
-        r#"# Généré par g933ctl — surround virtuel 7.1, mode Musique Spatial (Mid/Side, expérimental). Ne pas modifier à la main.
-context.modules = [
-{{ name = libpipewire-module-filter-chain
-  flags = [ nofail ]
-  args = {{
-    node.description = "G933 Surround 7.1"
-    media.name = "G933 Surround 7.1"
-    filter.graph = {{
-        nodes = [
-{nodes}        ]
-        links = [
-{links}        ]
-        inputs = [ {inputs} ]
-        outputs = [ "outL:Out" "outR:Out" ]
-    }}
-    capture.props = {{
-        node.name = "{SURROUND_NODE}"
-        media.class = Audio/Sink
-        audio.channels = 8
-        audio.position = [ FL FR FC LFE RL RR SL SR ]
-        device.icon-name = "audio-headset"
-    }}
-    playback.props = {{
-        node.name = "{SURROUND_NODE}.out"
-        node.passive = true
-        audio.channels = 2
-        audio.position = [ FL FR ]
-        stream.dont-remix = true
-{target}    }}
-  }}
-}}
-]
-"#,
-        inputs = inputs.join(" ")
-    )
-}
-
 // ── Level compensation ───────────────────────────────────────────────
 
 /// Level change (dB) of the current mode for uncorrelated, unit-power stereo (L/R only)
@@ -313,9 +183,6 @@ context.modules = [
 /// HRIR file (white-noise power gain; the 44.1→48 kHz resampling is ignored, < 0.4 dB).
 /// The pre-amplification is not included. Returns the correction to apply (−change).
 pub fn level_compensation_db(s: &Surround, channels: u16, ir: &dyn Fn(usize) -> Vec<f32>) -> f32 {
-    let w = s.ms_width.clamp(0.0, 1.0);
-    let r = s.ms_rear.clamp(0.0, 1.0);
-    let spk = |name: &str| SPEAKERS.iter().position(|(n, _)| *n == name).unwrap();
     let mut total = 0.0f64;
     for ear in 0..2 {
         // response of this ear to a unit impulse on L, then on R
@@ -331,16 +198,7 @@ pub fn level_compensation_db(s: &Surround, channels: u16, ir: &dyn Fn(usize) -> 
             };
             let own = src == ear;
             let front = if src == 0 { 0 } else { 1 }; // FL / FR channel carrying the source
-            if s.spatial {
-                let g_own = s.gains[ear] as f64;
-                add(&[1.0], g_own * if own { 1.0 - w as f64 / 2.0 } else { w as f64 / 2.0 });
-                let sign = if src == 0 { 1.0 } else { -1.0 };
-                for (name, sg, rear) in [("SL", 1.0, false), ("SR", -1.0, false), ("RL", 1.0, true), ("RR", -1.0, true)] {
-                    let k = (w as f64 / 2.0) * if rear { r as f64 } else { 1.0 - r as f64 };
-                    let i = spk(name);
-                    add(&ir(hrir_channel(channels, i, ear)), sign * sg * k * s.gains[i] as f64);
-                }
-            } else if s.music {
+            if s.music {
                 if own {
                     add(&[1.0], s.gains[front] as f64);
                 }
@@ -403,36 +261,6 @@ mod tests {
 
     fn gain(v: &[(String, usize, f32)], m: &str, i: usize) -> f32 {
         v.iter().find(|(n, k, _)| n == m && *k == i).unwrap().2
-    }
-
-    /// Spatial mode with width 0 must give the music mode's front behaviour.
-    #[test]
-    fn spatial_width_zero_matches_music_fronts() {
-        let s = Surround { enabled: true, spatial: true, ms_width: 0.0, ..Surround::default() };
-        let g = mixer_gains(&s);
-        for d in ["dirL", "dirR"] {
-            assert_eq!(gain(&g, d, 1), 0.7);
-            assert_eq!(gain(&g, d, 2), 0.0);
-            assert!((gain(&g, d, 3) - 0.7 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
-        }
-        for m in ["inSL", "inSR", "inRL", "inRR"] {
-            assert_eq!(gain(&g, m, 2), 0.0);
-            assert_eq!(gain(&g, m, 3), 0.0);
-        }
-    }
-
-    #[test]
-    fn spatial_side_signs_and_split() {
-        let s = Surround { enabled: true, spatial: true, ms_width: 0.6, ms_rear: 0.25, ..Surround::default() };
-        let g = mixer_gains(&s);
-        // w/2 = 0.3 ; sides get 75 %, rears 25 % ; S = (L-R)/2 positive on the left speakers
-        assert!((gain(&g, "inSL", 2) - 0.225).abs() < 1e-6 && (gain(&g, "inSL", 3) + 0.225).abs() < 1e-6);
-        assert!((gain(&g, "inSR", 2) + 0.225).abs() < 1e-6 && (gain(&g, "inSR", 3) - 0.225).abs() < 1e-6);
-        assert!((gain(&g, "inRL", 2) - 0.075).abs() < 1e-6 && (gain(&g, "inRR", 2) + 0.075).abs() < 1e-6);
-        assert!((gain(&g, "dirL", 1) - 0.7 * 0.7).abs() < 1e-6 && (gain(&g, "dirL", 2) - 0.7 * 0.3).abs() < 1e-6);
-        let conf = surround_config(&s, HRIR, 16, Some("TARGET"));
-        assert_eq!(conf.matches("label = convolver").count(), 10);
-        assert!(!conf.contains("convFL_") && !conf.contains("convFC_"));
     }
 
     #[test]

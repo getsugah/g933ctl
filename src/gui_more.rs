@@ -28,12 +28,6 @@ pub struct More {
     pub header_toggle: gtk::Button,
     sur_games: gtk::Button,
     sur_music: gtk::Button,
-    sur_spatial: gtk::Button,
-    sp_box: gtk::Box,
-    sp_width: gtk::Scale,
-    sp_width_v: gtk::Label,
-    sp_rear: gtk::Scale,
-    sp_rear_v: gtk::Label,
     pre: gtk::Scale,
     pre_v: gtk::Label,
     comp: gtk::Switch,
@@ -140,34 +134,11 @@ impl More {
         mode.set_homogeneous(true);
         let sur_games = tile("Jeux / films");
         let sur_music = tile("Musique");
-        let sur_spatial = tile("Spatial (expérimental)");
         mode.append(&sur_games);
         mode.append(&sur_music);
-        mode.append(&sur_spatial);
         sc.append(&label("Mode", "row-title"));
         sc.append(&mode);
         sc.append(&label("Musique : l'avant gauche / droite et le centre arrivent en direct (son « rond » de la stéréo), seuls l'arrière et les côtés sont spatialisés.", "muted wrap"));
-        let sp_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        sp_box.append(&label("Spatial : le centre de la stéréo (voix) reste en direct, la différence gauche − droite part vers les enceintes virtuelles des côtés et de l'arrière.", "muted wrap"));
-        let slider = |title: &str, max: f64| {
-            let h = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            let l = label(title, "row-title");
-            l.set_hexpand(true);
-            let v = label("", "value");
-            h.append(&l);
-            h.append(&v);
-            let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, max, 5.0);
-            s.set_draw_value(false);
-            s.add_css_class("orange-scale");
-            (h, s, v)
-        };
-        let (h1, sp_width, sp_width_v) = slider("Largeur (part spatialisée)", 100.0);
-        let (h2, sp_rear, sp_rear_v) = slider("Vers l'arrière", 100.0);
-        sp_box.append(&h1);
-        sp_box.append(&sp_width);
-        sp_box.append(&h2);
-        sp_box.append(&sp_rear);
-        sc.append(&sp_box);
         let sig = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         sig.add_css_class("tiles");
         sig.set_homogeneous(true);
@@ -306,12 +277,6 @@ impl More {
             header_toggle,
             sur_games,
             sur_music,
-            sur_spatial,
-            sp_box,
-            sp_width,
-            sp_width_v,
-            sp_rear,
-            sp_rear_v,
             pre,
             pre_v,
             comp,
@@ -401,35 +366,19 @@ impl More {
             let on = Self::cfg(&u).surround.enabled;
             set_enabled(&u, !on);
         });
+        // pre-amplification: live change
         let u = ui.clone();
-        m.sur_spatial.connect_clicked(move |_| {
+        m.pre.connect_value_changed(move |s| {
+            let v = s.value() as f32;
+            u.more.pre_v.set_text(&format!("{v:+.1} dB"));
+            if u.filling.get() {
+                return;
+            }
             let mut sur: Surround = More::cfg(&u).surround;
-            sur.spatial = true;
-            u.send(Cmd::Surround(sur));
+            sur.preamp_db = v;
+            let tx = u.tx.clone();
+            u.more.sur_deb.run(200, move || drop(tx.send(Cmd::Surround(sur))));
         });
-        // spatial width / rear share, pre-amplification: live changes
-        for (sc, which) in [(&m.sp_width, 0), (&m.sp_rear, 1), (&m.pre, 2)] {
-            let u = ui.clone();
-            sc.connect_value_changed(move |s| {
-                let v = s.value() as f32;
-                match which {
-                    0 => u.more.sp_width_v.set_text(&format!("{v:.0} %")),
-                    1 => u.more.sp_rear_v.set_text(&format!("{v:.0} %")),
-                    _ => u.more.pre_v.set_text(&format!("{v:+.1} dB")),
-                }
-                if u.filling.get() {
-                    return;
-                }
-                let mut sur: Surround = More::cfg(&u).surround;
-                match which {
-                    0 => sur.ms_width = v / 100.0,
-                    1 => sur.ms_rear = v / 100.0,
-                    _ => sur.preamp_db = v,
-                }
-                let tx = u.tx.clone();
-                u.more.sur_deb.run(200, move || drop(tx.send(Cmd::Surround(sur))));
-            });
-        }
         let u = ui.clone();
         m.comp.connect_active_notify(move |s| {
             if u.filling.get() {
@@ -443,7 +392,6 @@ impl More {
             let u = ui.clone();
             b.connect_clicked(move |_| {
                 let mut sur: Surround = More::cfg(&u).surround;
-                sur.spatial = false;
                 sur.music = music;
                 u.send(Cmd::Surround(sur));
             });
@@ -593,7 +541,7 @@ impl More {
         // Surround
         if changed(&|p| format!("{:?}{:?}", p.cfg.surround, p.audio.surround_running)) {
             let on = c.surround.enabled;
-            for (b, active) in [(&m.sur_on, on), (&m.sur_off, !on), (&m.header_toggle, on), (&m.sur_games, !c.surround.music && !c.surround.spatial), (&m.sur_music, c.surround.music && !c.surround.spatial), (&m.sur_spatial, c.surround.spatial), (&m.sur_kemar, c.surround.hrir.is_none()), (&m.sur_file, c.surround.hrir.is_some())] {
+            for (b, active) in [(&m.sur_on, on), (&m.sur_off, !on), (&m.header_toggle, on), (&m.sur_games, !c.surround.music), (&m.sur_music, c.surround.music), (&m.sur_kemar, c.surround.hrir.is_none()), (&m.sur_file, c.surround.hrir.is_some())] {
                 if active {
                     b.add_css_class("on");
                 } else {
@@ -609,17 +557,12 @@ impl More {
                 sc.set_value((g * 100.0) as f64);
                 v.set_text(&format!("{:.0} %", g * 100.0));
             }
-            m.sp_box.set_visible(c.surround.spatial);
-            m.sp_width.set_value((c.surround.ms_width * 100.0) as f64);
-            m.sp_width_v.set_text(&format!("{:.0} %", c.surround.ms_width * 100.0));
-            m.sp_rear.set_value((c.surround.ms_rear * 100.0) as f64);
-            m.sp_rear_v.set_text(&format!("{:.0} %", c.surround.ms_rear * 100.0));
             m.pre.set_value(c.surround.preamp_db as f64);
             m.pre_v.set_text(&format!("{:+.1} dB", c.surround.preamp_db));
             m.comp.set_active(c.surround.level_match);
         }
         // computed compensation (reads the HRIR file: only when the settings change)
-        let key = format!("{:?}{:?}{}{}{}{}", c.surround.gains, c.surround.hrir, c.surround.music, c.surround.spatial, c.surround.ms_width, c.surround.ms_rear);
+        let key = format!("{:?}{:?}{}", c.surround.gains, c.surround.hrir, c.surround.music);
         if m.comp_cache.borrow().0 != key {
             let txt = match g933ctl::audio::compensation_db(&c.surround) {
                 Some(db) => format!("Écart de ce mode avec la stéréo directe : {:+.1} dB (correction {db:+.1} dB)", -db),

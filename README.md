@@ -11,7 +11,6 @@ et probablement le G935 (`046d:0a87`, non testé) : interface GTK4 / libadwaita 
 | Retour micro (sidetone) | 0 – 100 % |
 | Égaliseur matériel | 10 bandes (32 Hz – 16 kHz), ±12 dB, préréglages Plat / Basses+ / FPS / Musique / Films / Voix **et vos propres préréglages** ; enregistré dans le casque |
 | Surround virtuel 7.1 | sortie PipeWire « G933 Surround 7.1 » (HRIR MIT KEMAR), niveau par enceinte, mode Jeux / films ou Musique (avant en direct, arrière et côtés spatialisés) — l'équivalent du DTS Headphone:X de G HUB |
-| Mode Musique Spatial *(expérimental)* | Mid/Side : le centre de la stéréo (voix) reste en direct, la différence G − D part vers les enceintes virtuelles latérales et arrière ; largeur et part arrière réglables |
 | Préamplification, compensation | gain de sortie du surround (−12 à +12 dB) ; compensation facultative de l'écart de volume entre les modes et la stéréo directe |
 | Niveaux | vumètres des 8 entrées du surround et des 2 canaux envoyés au casque : RMS, crête, crête maintenue, saturations, silence numérique, marge disponible |
 | Micro | volume, réduction de bruit et gain automatique (WebRTC, PipeWire) |
@@ -35,8 +34,8 @@ L'interface s'adapte à la largeur de la fenêtre : une, deux ou trois colonnes.
 Paquets dans les [releases](../../releases) :
 
 ```sh
-sudo dnf install ./g933ctl-0.4.1-1.x86_64.rpm      # Fedora 44+
-sudo apt install ./g933ctl_0.4.1-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
+sudo dnf install ./g933ctl-0.4.2-1.x86_64.rpm      # Fedora 44+
+sudo apt install ./g933ctl_0.4.2-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
 ```
 
 Les paquets installent une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
@@ -62,8 +61,7 @@ g933ctl surround levels 50 50 60 40 50 50 50 50     FL FR FC LFE RL RR SL SR (%)
 g933ctl mic volume 80
 g933ctl mic denoise on|off    réduction de bruit
 g933ctl mic agc on|off        gain automatique
-g933ctl surround mode jeux|musique|spatial
-g933ctl surround ms 60 40     mode spatial : largeur %, part vers l'arrière %
+g933ctl surround mode jeux|musique
 g933ctl surround preamp -3    préamplification (dB)
 g933ctl surround compensation on|off
 g933ctl surround status       mode, réglages et compensation calculée

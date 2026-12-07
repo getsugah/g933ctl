@@ -25,12 +25,8 @@ Commandes :
   surround on|off                surround virtuel 7.1 (sortie PipeWire « G933 Surround 7.1 »)
   surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 70)
   surround hrir <fichier.wav|kemar>  signature : fichier HeSuVi 14 canaux, ou KEMAR inclus
-  surround mode jeux|musique|spatial
-                                 musique : avant gauche/droite/centre en direct, seuls
-                                 l'arrière et les côtés sont spatialisés ; spatial
-                                 (expérimental) : centre direct, différence G−D
-                                 envoyée aux enceintes virtuelles
-  surround ms <largeur %> <arrière %>   réglages du mode spatial (défaut 60 40)
+  surround mode jeux|musique     musique : avant gauche/droite/centre en direct, seuls
+                                 l'arrière et les côtés sont spatialisés
   surround preamp <dB>           préamplification de sortie, -12 à +12 (défaut 0)
   surround compensation on|off   compense l'écart de volume entre les modes
   surround remove                retire complètement le filtre  mic volume [0-150]             volume du micro
@@ -214,23 +210,16 @@ pub fn run(args: &[String]) -> Result<()> {
             cfg.surround.enabled = *v == "on";
             audio::apply_surround(&cfg.surround).map_err(audio_err)?;
         }
-        ["surround", "mode", m @ ("musique" | "music" | "jeux" | "games" | "spatial")] => {
-            cfg.surround.spatial = *m == "spatial";
-            if !cfg.surround.spatial {
-                cfg.surround.music = matches!(*m, "musique" | "music");
-            }
+        ["surround", "mode", m @ ("musique" | "music" | "jeux" | "games")] => {
+            cfg.surround.music = matches!(*m, "musique" | "music");
             if cfg.surround.enabled {
                 audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
             }
         }
-        ["surround", what @ ("preamp" | "ms" | "compensation"), rest @ ..] => {
+        ["surround", what @ ("preamp" | "compensation"), rest @ ..] => {
             match (*what, rest) {
                 ("preamp", [db]) => cfg.surround.preamp_db = num::<f32>(Some(&db.to_string()), 0.0).clamp(-12.0, 12.0),
                 ("compensation", [v @ ("on" | "off")]) => cfg.surround.level_match = *v == "on",
-                ("ms", [w, r]) => {
-                    cfg.surround.ms_width = num::<f32>(Some(&w.to_string()), 60.0).clamp(0.0, 100.0) / 100.0;
-                    cfg.surround.ms_rear = num::<f32>(Some(&r.to_string()), 40.0).clamp(0.0, 100.0) / 100.0;
-                }
                 _ => die(HELP),
             }
             if cfg.surround.enabled {
@@ -351,6 +340,29 @@ pub fn run(args: &[String]) -> Result<()> {
             );
             return Ok(());
         }
+        ["debug-led-rate", secs] => {
+            // passive, sends nothing: counts the headset's replies to the app's LED writes
+            // (G933 LED feature index 4, function 3, GUI swid)
+            let Some((path, _)) = Headset::find() else { die("dongle introuvable") };
+            let mut d = hidpp::Device::open(&path).map_err(hidpp::Error::Io)?;
+            let n = num(Some(&secs.to_string()), 10u64);
+            let mut counts = Vec::new();
+            for _ in 0..n {
+                let end = std::time::Instant::now() + Duration::from_secs(1);
+                let mut c = 0;
+                while std::time::Instant::now() < end {
+                    for m in d.poll_events(Duration::from_millis(50)).map_err(hidpp::Error::Io)? {
+                        if m.feature == 4 && m.function == 3 && m.swid == hidpp::SWID_GUI {
+                            c += 1;
+                        }
+                    }
+                }
+                counts.push(c);
+            }
+            let avg = counts.iter().sum::<u32>() as f32 / counts.len() as f32;
+            println!("écritures LED de l'application par seconde : {counts:?} → moyenne {avg:.1}/s");
+            return Ok(());
+        }
         ["debug-viz", secs] => {
             let a = g933ctl::viz::Analyzer::start(1.0);
             let cfg = g933ctl::viz::VizConfig { mode: g933ctl::viz::VizMode::Spectrum, ..Default::default() };
@@ -388,12 +400,10 @@ pub fn run(args: &[String]) -> Result<()> {
             let on = audio::node_by_name(audio::SURROUND_NODE).is_some();
             println!("surround {}", if on { "actif" } else { "inactif" });
             let s = &cfg.surround;
-            let mode = if s.spatial {
-                format!("Musique Spatial (largeur {:.0} %, arrière {:.0} %)", s.ms_width * 100.0, s.ms_rear * 100.0)
-            } else if s.music {
-                "Musique".into()
+            let mode: &str = if s.music {
+                "Musique"
             } else {
-                "Jeux / films".into()
+                "Jeux / films"
             };
             println!("mode {mode}, préampli {:+.1} dB, compensation {}", s.preamp_db, if s.level_match { "oui" } else { "non" });
             if let Some(c) = audio::compensation_db(s) {

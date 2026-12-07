@@ -244,7 +244,7 @@ pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
     let Some(n) = node_by_name(SURROUND_NODE) else { return apply_surround(s) };
     let (hrir, ch) = hrir_in_use(s)?;
     let s = &with_compensation(s, &hrir, ch);
-    // a mode whose graph differs (spatial <-> others) needs the filter reloaded
+    // a graph whose structure differs (other HRIR file) needs the filter reloaded
     let target = headset_node("Audio/Sink").map(|n| n.name);
     let text = surround_config(s, &hrir, ch, target.as_deref());
     let installed = std::fs::read_to_string(surround_conf()).unwrap_or_default();
