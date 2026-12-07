@@ -25,8 +25,14 @@ Commandes :
   surround on|off                surround virtuel 7.1 (sortie PipeWire « G933 Surround 7.1 »)
   surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 70)
   surround hrir <fichier.wav|kemar>  signature : fichier HeSuVi 14 canaux, ou KEMAR inclus
-  surround mode jeux|musique     musique : avant gauche/droite/centre en direct, seuls
-                                 l'arrière et les côtés sont spatialisés
+  surround mode jeux|musique|spatial
+                                 musique : avant gauche/droite/centre en direct, seuls
+                                 l'arrière et les côtés sont spatialisés ; spatial
+                                 (expérimental) : centre direct, différence G−D
+                                 envoyée aux enceintes virtuelles
+  surround ms <largeur %> <arrière %>   réglages du mode spatial (défaut 60 40)
+  surround preamp <dB>           préamplification de sortie, -12 à +12 (défaut 0)
+  surround compensation on|off   compense l'écart de volume entre les modes
   surround remove                retire complètement le filtre  mic volume [0-150]             volume du micro
   mic denoise on|off             réduction de bruit (source « G933 Micro (réduction de bruit) »)
   mic agc on|off                 réglage automatique du gain du micro
@@ -208,11 +214,47 @@ pub fn run(args: &[String]) -> Result<()> {
             cfg.surround.enabled = *v == "on";
             audio::apply_surround(&cfg.surround).map_err(audio_err)?;
         }
-        ["surround", "mode", m @ ("musique" | "music" | "jeux" | "games")] => {
-            cfg.surround.music = matches!(*m, "musique" | "music");
+        ["surround", "mode", m @ ("musique" | "music" | "jeux" | "games" | "spatial")] => {
+            cfg.surround.spatial = *m == "spatial";
+            if !cfg.surround.spatial {
+                cfg.surround.music = matches!(*m, "musique" | "music");
+            }
             if cfg.surround.enabled {
                 audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
             }
+        }
+        ["surround", what @ ("preamp" | "ms" | "compensation"), rest @ ..] => {
+            match (*what, rest) {
+                ("preamp", [db]) => cfg.surround.preamp_db = num::<f32>(Some(&db.to_string()), 0.0).clamp(-12.0, 12.0),
+                ("compensation", [v @ ("on" | "off")]) => cfg.surround.level_match = *v == "on",
+                ("ms", [w, r]) => {
+                    cfg.surround.ms_width = num::<f32>(Some(&w.to_string()), 60.0).clamp(0.0, 100.0) / 100.0;
+                    cfg.surround.ms_rear = num::<f32>(Some(&r.to_string()), 40.0).clamp(0.0, 100.0) / 100.0;
+                }
+                _ => die(HELP),
+            }
+            if cfg.surround.enabled {
+                audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
+            }
+        }
+        ["debug-meter", secs] => {
+            let input = audio::node_by_name(audio::SURROUND_NODE).map(|n| n.name);
+            let output = audio::headset_node("Audio/Sink").map(|n| n.name);
+            println!("entrées : {input:?}\nsortie  : {output:?}");
+            let m = g933ctl::meter::Meter::start(input, output);
+            let end = std::time::Instant::now() + Duration::from_secs(num(Some(&secs.to_string()), 5));
+            while std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1000));
+                let fmt = |v: &[g933ctl::meter::Chan]| {
+                    v.iter()
+                        .map(|c| format!("{:5.1}/{:5.1}{}{}", c.rms_db, c.hold_db, if c.clips > 0 { format!(" SAT{}", c.clips) } else { String::new() }, if c.silent { " ·" } else { "" }))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                };
+                println!("in  {}", fmt(&m.inputs.lock().unwrap()));
+                println!("out {}", fmt(&m.outputs.lock().unwrap()));
+            }
+            return Ok(());
         }
         ["debug-viz", secs] => {
             let a = g933ctl::viz::Analyzer::start(1.0);
@@ -250,7 +292,19 @@ pub fn run(args: &[String]) -> Result<()> {
         ["surround"] | ["surround", "status"] => {
             let on = audio::node_by_name(audio::SURROUND_NODE).is_some();
             println!("surround {}", if on { "actif" } else { "inactif" });
-            for ((sp, name), g) in audio::SPEAKERS.iter().zip(cfg.surround.gains) {
+            let s = &cfg.surround;
+            let mode = if s.spatial {
+                format!("Musique Spatial (largeur {:.0} %, arrière {:.0} %)", s.ms_width * 100.0, s.ms_rear * 100.0)
+            } else if s.music {
+                "Musique".into()
+            } else {
+                "Jeux / films".into()
+            };
+            println!("mode {mode}, préampli {:+.1} dB, compensation {}", s.preamp_db, if s.level_match { "oui" } else { "non" });
+            if let Some(c) = audio::compensation_db(s) {
+                println!("compensation calculée pour ce mode : {c:+.2} dB");
+            }
+            for ((sp, name), g) in audio::SPEAKERS.iter().zip(s.gains) {
                 println!("  {sp:<4} {name:<15} {:.0} %", g * 100.0);
             }
         }

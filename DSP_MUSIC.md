@@ -1,7 +1,17 @@
 # Traitement audio du mode « 7.1 Musique »
 
 Documentation de l'implémentation **telle qu'elle existe** dans g933ctl 0.3.0 (commit `b16c94f`),
-sur Fedora 44 (PipeWire 1.6.12). Aucune recommandation, aucune modification.
+sur Fedora 44 (PipeWire 1.6.12 pour les sources consultées ; 1.6.11 installé sur le poste testé).
+Aucune recommandation, aucune modification.
+
+**Depuis 0.4.0** : ce rendu est verrouillé par des tests (`cargo test --lib`, références dans
+`tests/golden/`, et `tools/dsp_regress.py`). La préamplification et la compensation de volume
+ajoutées en 0.4.0 agissent sur les mixeurs `outL`/`outR`. Elles sont à 0 dB et désactivées par
+défaut, et la configuration générée reste alors identique octet pour octet à celle du §9.
+
+Mesure faite sur le poste de l'utilisateur, pendant une lecture YouTube (Firefox, stéréo) : les
+entrées FL et FR du filtre sont entre −14 et −17 dBFS RMS, et FC, LFE, RL, RR, SL et SR sont en
+silence numérique (−240 dBFS). Cela confirme le §2.2.
 
 Sources des valeurs :
 

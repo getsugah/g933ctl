@@ -2,6 +2,8 @@
 
 #[path = "gui_more.rs"]
 mod more;
+#[path = "gui_meter.rs"]
+mod meterui;
 #[path = "gui_tray.rs"]
 mod tray;
 
@@ -136,6 +138,7 @@ struct Layout {
     viz: gtk::Widget,
     gk: gtk::Widget,
     opt: gtk::Widget,
+    meter: gtk::Widget,
 }
 
 impl Layout {
@@ -159,7 +162,7 @@ impl Layout {
         self.zones.set_orientation(if cols == 1 { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
         // (widget, column, row, width, height)
         let place: Vec<(&gtk::Widget, i32, i32, i32, i32)> = match cols {
-            1 => [&self.bat, &self.side, &self.profiles, &self.eq, &self.surround, &self.mic, &z, &self.viz, &self.gk, &self.opt]
+            1 => [&self.bat, &self.side, &self.meter, &self.profiles, &self.eq, &self.surround, &self.mic, &z, &self.viz, &self.gk, &self.opt]
                 .into_iter()
                 .enumerate()
                 .map(|(i, w)| (w, 0, i as i32, 1, 1))
@@ -167,27 +170,29 @@ impl Layout {
             2 => vec![
                 (&self.bat, 0, 0, 1, 1),
                 (&self.side, 1, 0, 1, 1),
-                (&self.profiles, 0, 1, 2, 1),
-                (&self.eq, 0, 2, 2, 1),
-                (&self.surround, 0, 3, 1, 1),
-                (&self.mic, 1, 3, 1, 1),
-                (&z, 0, 4, 2, 1),
-                (&self.viz, 0, 5, 1, 1),
-                (&self.gk, 1, 5, 1, 1),
-                (&self.opt, 0, 6, 2, 1),
+                (&self.meter, 0, 1, 2, 1),
+                (&self.profiles, 0, 2, 2, 1),
+                (&self.eq, 0, 3, 2, 1),
+                (&self.surround, 0, 4, 1, 1),
+                (&self.mic, 1, 4, 1, 1),
+                (&z, 0, 5, 2, 1),
+                (&self.viz, 0, 6, 1, 1),
+                (&self.gk, 1, 6, 1, 1),
+                (&self.opt, 0, 7, 2, 1),
             ],
             // dashboard: two wide columns on the left, a column of audio cards on the right
             _ => vec![
                 (&self.bat, 0, 0, 1, 1),
                 (&self.side, 1, 0, 1, 1),
+                (&self.meter, 2, 0, 1, 1),
                 (&self.profiles, 0, 1, 2, 1),
+                (&self.mic, 2, 1, 1, 1),
                 (&self.eq, 0, 2, 2, 1),
+                (&self.surround, 2, 2, 1, 2),
                 (&z, 0, 3, 2, 1),
                 (&self.gk, 0, 4, 1, 1),
                 (&self.opt, 1, 4, 1, 1),
-                (&self.mic, 2, 0, 1, 1),
-                (&self.surround, 2, 1, 1, 2),
-                (&self.viz, 2, 3, 1, 2),
+                (&self.viz, 2, 4, 1, 1),
             ],
         };
         for (w, c, r, span, h) in place {
@@ -226,6 +231,7 @@ struct Ui {
     drops: Vec<gtk::DropDown>,
     cmd_deb: Debounce,
     more: More,
+    meter: meterui::MeterUi,
     background: gtk::Switch,
     autostart: gtk::Switch,
     low: gtk::SpinButton,
@@ -369,6 +375,7 @@ impl Ui {
 
         // Surround, microphone, profiles, custom EQ presets
         let more = More::new();
+        let meter = meterui::MeterUi::new();
         eqc.append(&more.eq_row);
         header.insert_child_after(&more.header_toggle, Some(&brand));
 
@@ -390,6 +397,7 @@ impl Ui {
             viz: more.viz_card.clone().upcast(),
             gk: gk.upcast(),
             opt: opt.upcast(),
+            meter: meter.card.clone().upcast(),
         };
         layout.apply(2);
         let main = gtk::Box::new(gtk::Orientation::Vertical, 18);
@@ -451,6 +459,7 @@ impl Ui {
             drops: drops.clone(),
             cmd_deb: Debounce::default(),
             more,
+            meter,
             background: background.clone(),
             autostart: autostart.clone(),
             low: low.clone(),
@@ -523,6 +532,7 @@ impl Ui {
             });
         }
         More::connect(&ui);
+        meterui::MeterUi::connect(&ui);
         let u = ui.clone();
         background.connect_active_notify(move |s| {
             u.set_background(s.is_active());
@@ -714,6 +724,7 @@ impl Ui {
             }
         }
         More::refresh(self, &s, first, prev.as_ref());
+        self.meter.update(self.window.is_visible(), s.audio.surround_loaded, s.audio.headset_sink.clone());
         let ts = tray::State::from(&s);
         if *self.tray_state.borrow() != ts {
             if let Some(t) = &self.tray {

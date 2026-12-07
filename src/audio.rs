@@ -206,6 +206,7 @@ pub fn apply_surround(s: &Surround) -> Result<(), String> {
     // Without the headset's sink the filter could end up playing into itself.
     let target = headset_node("Audio/Sink").map(|n| n.name).ok_or("sortie audio du casque introuvable : branchez le dongle")?;
     let (hrir, ch) = hrir_in_use(s)?;
+    let s = &with_compensation(s, &hrir, ch);
     let text = surround_config(s, &hrir, ch, Some(&target));
     let installed = std::fs::read_to_string(surround_conf()).ok();
     // gains are changed live, so compare the configs without them
@@ -241,6 +242,15 @@ pub fn default_node(class: &str) -> Option<String> {
 /// config file for next time).
 pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
     let Some(n) = node_by_name(SURROUND_NODE) else { return apply_surround(s) };
+    let (hrir, ch) = hrir_in_use(s)?;
+    let s = &with_compensation(s, &hrir, ch);
+    // a mode whose graph differs (spatial <-> others) needs the filter reloaded
+    let target = headset_node("Audio/Sink").map(|n| n.name);
+    let text = surround_config(s, &hrir, ch, target.as_deref());
+    let installed = std::fs::read_to_string(surround_conf()).unwrap_or_default();
+    if strip_gains(&installed) != strip_gains(&text) {
+        return apply_surround(s);
+    }
     let params: String = mixer_gains(s).iter().map(|(m, i, g)| format!(" \"{m}:Gain {i}\" {g:.3}")).collect();
     let o = Command::new("pw-cli")
         .args(["set-param", &n.id.to_string(), "Props", &format!("{{ params = [{params} ] }}")])
@@ -249,9 +259,78 @@ pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
     if !o.status.success() {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
-    let target = headset_node("Audio/Sink").map(|n| n.name);
-    let (hrir, ch) = hrir_in_use(s)?;
-    write(&surround_conf(), &surround_config(s, &hrir, ch, target.as_deref()))
+    write(&surround_conf(), &text)
+}
+
+/// Copy of the settings with the level compensation filled in (only when enabled).
+fn with_compensation(s: &Surround, hrir: &str, channels: u16) -> Surround {
+    let mut s = s.clone();
+    s.comp_db = 0.0;
+    if s.level_match {
+        let cache = std::cell::RefCell::new(std::collections::HashMap::new());
+        let ir = |c: usize| -> Vec<f32> {
+            cache.borrow_mut().entry(c).or_insert_with(|| read_wav_channel(std::path::Path::new(hrir), c).unwrap_or_default()).clone()
+        };
+        s.comp_db = crate::dsp::level_compensation_db(&s, channels, &ir);
+    }
+    s
+}
+
+/// Level correction (dB) the compensation applies for these settings, for display.
+pub fn compensation_db(s: &Surround) -> Option<f32> {
+    let (hrir, ch) = hrir_in_use(s).ok()?;
+    let mut t = s.clone();
+    t.level_match = true;
+    Some(with_compensation(&t, &hrir, ch).comp_db)
+}
+
+/// One channel of a WAV file as f32 (PCM 16/24/32-bit or IEEE float, plain or extensible).
+pub fn read_wav_channel(path: &std::path::Path, channel: usize) -> Result<Vec<f32>, String> {
+    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err("ce n'est pas un fichier WAV".into());
+    }
+    let (mut fmt, mut data) = (None, None);
+    let mut i = 12;
+    while i + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        let body = &b[i + 8..(i + 8 + size).min(b.len())];
+        match &b[i..i + 4] {
+            b"fmt " => fmt = Some(body),
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        i += 8 + size + (size & 1);
+    }
+    let (fmt, data) = (fmt.ok_or("bloc fmt absent")?, data.ok_or("bloc data absent")?);
+    if fmt.len() < 16 {
+        return Err("bloc fmt trop court".into());
+    }
+    let mut tag = u16::from_le_bytes([fmt[0], fmt[1]]);
+    let ch = u16::from_le_bytes([fmt[2], fmt[3]]) as usize;
+    let bits = u16::from_le_bytes([fmt[14], fmt[15]]) as usize;
+    if tag == 0xFFFE && fmt.len() >= 26 {
+        tag = u16::from_le_bytes([fmt[24], fmt[25]]); // sub-format GUID starts with the tag
+    }
+    if channel >= ch {
+        return Err(format!("canal {channel} absent ({ch} canaux)"));
+    }
+    let bps = bits / 8;
+    let frame = bps * ch;
+    let sample = |o: usize| -> f32 {
+        let s = &data[o..o + bps];
+        match (tag, bits) {
+            (3, 32) => f32::from_le_bytes([s[0], s[1], s[2], s[3]]),
+            (1, 16) => i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0,
+            (1, 24) => ((i32::from_le_bytes([0, s[0], s[1], s[2]])) >> 8) as f32 / 8_388_608.0,
+            (1, 32) => i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f32 / 2_147_483_648.0,
+            _ => 0.0,
+        }
+    };
+    if !matches!((tag, bits), (3, 32) | (1, 16) | (1, 24) | (1, 32)) {
+        return Err(format!("format WAV non géré ({tag}, {bits} bits)"));
+    }
+    Ok((0..data.len() / frame).map(|f| sample(f * frame + channel * bps)).collect())
 }
 
 // ── Microphone ───────────────────────────────────────────────────────
@@ -331,12 +410,18 @@ pub struct Status {
     pub surround_running: bool,
     pub mic_running: bool,
     pub mic_volume: Option<u32>,
+    /// The surround filter is loaded (default output or not).
+    pub surround_loaded: bool,
+    /// Node name of the headset's own sink.
+    pub headset_sink: Option<String>,
 }
 
 pub fn status() -> Status {
     let ns = nodes();
     let mut s = Status { pipewire: !ns.is_empty(), ..Default::default() };
-    s.headset = ns.iter().any(|n| n.class == "Audio/Sink" && is_g933(n) && !n.name.starts_with("g933ctl"));
+    s.headset_sink = ns.iter().find(|n| n.class == "Audio/Sink" && is_g933(n) && !n.name.starts_with("g933ctl")).map(|n| n.name.clone());
+    s.headset = s.headset_sink.is_some();
+    s.surround_loaded = ns.iter().any(|n| n.name == SURROUND_NODE);
     // "running" = in use as the default device, not merely loaded
     s.surround_running = ns.iter().any(|n| n.name == SURROUND_NODE) && default_node("Audio/Sink").as_deref() == Some(SURROUND_NODE);
     s.mic_running = ns.iter().any(|n| n.name == MIC_NODE) && default_node("Audio/Source").as_deref() == Some(MIC_NODE);
