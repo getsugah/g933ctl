@@ -7,6 +7,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 podman run --rm -v "$ROOT":/src:Z -w /src \
     -v g933ctl-cargo-ubuntu:/root/.cargo \
+    -v g933ctl-rustup-ubuntu:/root/.rustup \
     docker.io/library/ubuntu:24.04 sh -c '
         export DEBIAN_FRONTEND=noninteractive
         apt-get -qq update >/dev/null &&
@@ -14,6 +15,7 @@ podman run --rm -v "$ROOT":/src:Z -w /src \
         if [ ! -x /root/.cargo/bin/cargo ]; then
             curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal >/dev/null
         fi &&
+        /root/.cargo/bin/rustup default stable >/dev/null 2>&1 &&
         CARGO_TARGET_DIR=/src/target/ubuntu /root/.cargo/bin/cargo build --release --locked'
 mkdir -p "$ROOT/target/release"
 cp "$ROOT/target/ubuntu/release/g933ctl" "$ROOT/target/release/g933ctl"
