@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod config;
+pub mod dsp;
 pub mod g933;
 pub mod hidpp;
 pub mod service;
