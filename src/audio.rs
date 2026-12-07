@@ -30,12 +30,15 @@ pub struct Surround {
     /// User HRIR file (HeSuVi 14-channel WAV, e.g. a DTS Headphone:X capture), copied into
     /// the config directory. None = the bundled KEMAR set.
     pub hrir: Option<String>,
+    /// Music mode: front L/R/centre go straight to the ears, only the rear / side / LFE
+    /// channels are spatialized.
+    pub music: bool,
 }
 
 impl Default for Surround {
     fn default() -> Self {
         // 0.7: stereo through the virtual front speakers is about as loud as plain stereo
-        Self { enabled: false, gains: [0.7; 8], hrir: None }
+        Self { enabled: false, gains: [0.7; 8], hrir: None, music: false }
     }
 }
 
@@ -230,6 +233,23 @@ fn remove(path: &PathBuf) -> Result<(), String> {
 
 // ── Surround ─────────────────────────────────────────────────────────
 
+/// Mixer gains of the surround graph: (mixer, input number, gain).
+/// - mixL / mixR: the 8 HRIR-convolved speakers (fronts muted in music mode)
+/// - dirL / dirR: direct path for music mode (input 1 = same-side front, 2 = centre at -3 dB)
+fn mixer_gains(s: &Surround) -> Vec<(String, usize, f32)> {
+    let mut v = Vec::new();
+    for ear in ["L", "R"] {
+        for (i, g) in s.gains.iter().enumerate() {
+            let front = i <= 2; // FL FR FC
+            v.push((format!("mix{ear}"), i + 1, if s.music && front { 0.0 } else { *g }));
+        }
+        let side = if ear == "L" { s.gains[0] } else { s.gains[1] };
+        v.push((format!("dir{ear}"), 1, if s.music { side } else { 0.0 }));
+        v.push((format!("dir{ear}"), 2, if s.music { s.gains[2] * std::f32::consts::FRAC_1_SQRT_2 } else { 0.0 }));
+    }
+    v
+}
+
 pub fn surround_config(s: &Surround, hrir: &str, channels: u16, target: Option<&str>) -> String {
     let mut nodes = String::new();
     let mut links = String::new();
@@ -246,9 +266,20 @@ pub fn surround_config(s: &Surround, hrir: &str, channels: u16, target: Option<&
         }
         inputs.push(format!("\"copy{sp}:In\""));
     }
-    let gains: String = s.gains.iter().enumerate().map(|(i, g)| format!(" \"Gain {}\" = {g:.3}", i + 1)).collect();
+    // direct path (music mode) and final per-ear sum
+    for (ear, front) in [("L", "FL"), ("R", "FR")] {
+        links += &format!("            {{ output = \"copy{front}:Out\" input = \"dir{ear}:In 1\" }}\n");
+        links += &format!("            {{ output = \"copyFC:Out\" input = \"dir{ear}:In 2\" }}\n");
+        links += &format!("            {{ output = \"mix{ear}:Out\" input = \"out{ear}:In 1\" }}\n");
+        links += &format!("            {{ output = \"dir{ear}:Out\" input = \"out{ear}:In 2\" }}\n");
+    }
+    let gains = mixer_gains(s);
+    for m in ["mixL", "mixR", "dirL", "dirR"] {
+        let c: String = gains.iter().filter(|(n, _, _)| n == m).map(|(_, i, g)| format!(" \"Gain {i}\" = {g:.3}")).collect();
+        nodes += &format!("            {{ type = builtin label = mixer name = {m} control = {{{c} }} }}\n");
+    }
     for ear in ["L", "R"] {
-        nodes += &format!("            {{ type = builtin label = mixer name = mix{ear} control = {{{gains} }} }}\n");
+        nodes += &format!("            {{ type = builtin label = mixer name = out{ear} control = {{ \"Gain 1\" = 1.0 \"Gain 2\" = 1.0 }} }}\n");
     }
     let target = target.map(|t| format!("            target.object = \"{t}\"\n")).unwrap_or_default();
     format!(
@@ -265,7 +296,7 @@ context.modules = [
         links = [
 {links}        ]
         inputs = [ {inputs} ]
-        outputs = [ "mixL:Out" "mixR:Out" ]
+        outputs = [ "outL:Out" "outR:Out" ]
     }}
     capture.props = {{
         node.name = "{SURROUND_NODE}"
@@ -342,12 +373,7 @@ pub fn default_node(class: &str) -> Option<String> {
 /// config file for next time).
 pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
     let Some(n) = node_by_name(SURROUND_NODE) else { return apply_surround(s) };
-    let mut params = String::new();
-    for ear in ["L", "R"] {
-        for (i, g) in s.gains.iter().enumerate() {
-            params += &format!(" \"mix{ear}:Gain {}\" {g:.3}", i + 1);
-        }
-    }
+    let params: String = mixer_gains(s).iter().map(|(m, i, g)| format!(" \"{m}:Gain {i}\" {g:.3}")).collect();
     let o = Command::new("pw-cli")
         .args(["set-param", &n.id.to_string(), "Props", &format!("{{ params = [{params} ] }}")])
         .output()

@@ -20,6 +20,8 @@ pub struct More {
     sur_off: gtk::Button,
     /// Always-visible surround button in the window header.
     pub header_toggle: gtk::Button,
+    sur_games: gtk::Button,
+    sur_music: gtk::Button,
     sur_kemar: gtk::Button,
     sur_file: gtk::Button,
     sur_file_label: gtk::Label,
@@ -90,6 +92,16 @@ impl More {
         header_toggle.add_css_class("tile");
         header_toggle.set_valign(gtk::Align::Center);
         header_toggle.set_tooltip_text(Some("Activer / désactiver le surround virtuel 7.1"));
+        let mode = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        mode.add_css_class("tiles");
+        mode.set_homogeneous(true);
+        let sur_games = tile("Jeux / films");
+        let sur_music = tile("Musique");
+        mode.append(&sur_games);
+        mode.append(&sur_music);
+        sc.append(&label("Mode", "row-title"));
+        sc.append(&mode);
+        sc.append(&label("Musique : l'avant gauche / droite et le centre arrivent en direct (son « rond » de la stéréo), seuls l'arrière et les côtés sont spatialisés.", "muted wrap"));
         let sig = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         sig.add_css_class("tiles");
         sig.set_homogeneous(true);
@@ -205,6 +217,8 @@ impl More {
             sur_on,
             sur_off,
             header_toggle,
+            sur_games,
+            sur_music,
             sur_kemar,
             sur_file,
             sur_file_label,
@@ -261,6 +275,14 @@ impl More {
             let on = Self::cfg(&u).surround.enabled;
             set_enabled(&u, !on);
         });
+        for (b, music) in [(&m.sur_games, false), (&m.sur_music, true)] {
+            let u = ui.clone();
+            b.connect_clicked(move |_| {
+                let mut sur: Surround = More::cfg(&u).surround;
+                sur.music = music;
+                u.send(Cmd::Surround(sur));
+            });
+        }
         let u = ui.clone();
         m.sur_kemar.connect_clicked(move |_| set_hrir(&u, None));
         let u = ui.clone();
@@ -393,7 +415,7 @@ impl More {
         // Surround
         if changed(&|p| format!("{:?}{:?}", p.cfg.surround, p.audio.surround_running)) {
             let on = c.surround.enabled;
-            for (b, active) in [(&m.sur_on, on), (&m.sur_off, !on), (&m.header_toggle, on), (&m.sur_kemar, c.surround.hrir.is_none()), (&m.sur_file, c.surround.hrir.is_some())] {
+            for (b, active) in [(&m.sur_on, on), (&m.sur_off, !on), (&m.header_toggle, on), (&m.sur_games, !c.surround.music), (&m.sur_music, c.surround.music), (&m.sur_kemar, c.surround.hrir.is_none()), (&m.sur_file, c.surround.hrir.is_some())] {
                 if active {
                     b.add_css_class("on");
                 } else {

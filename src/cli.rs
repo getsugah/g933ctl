@@ -25,6 +25,9 @@ Commandes :
   surround on|off                surround virtuel 7.1 (sortie PipeWire « G933 Surround 7.1 »)
   surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 70)
   surround hrir <fichier.wav|kemar>  signature : fichier HeSuVi 14 canaux, ou KEMAR inclus
+  surround mode jeux|musique     musique : avant gauche/droite/centre en direct, seuls
+                                 l'arrière et les côtés sont spatialisés
+  surround remove                retire complètement le filtre
   mic volume [0-150]             volume du micro
   mic denoise on|off             réduction de bruit (source « G933 Micro (réduction de bruit) »)
   mic agc on|off                 réglage automatique du gain du micro
@@ -205,6 +208,12 @@ pub fn run(args: &[String]) -> Result<()> {
         ["surround", v @ ("on" | "off")] => {
             cfg.surround.enabled = *v == "on";
             audio::apply_surround(&cfg.surround).map_err(audio_err)?;
+        }
+        ["surround", "mode", m @ ("musique" | "music" | "jeux" | "games")] => {
+            cfg.surround.music = matches!(*m, "musique" | "music");
+            if cfg.surround.enabled {
+                audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
+            }
         }
         ["surround", "remove"] => {
             cfg.surround.enabled = false;

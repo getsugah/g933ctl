@@ -10,7 +10,7 @@ et probablement le G935 (`046d:0a87`, non testé) : interface GTK4 / libadwaita 
 | Batterie | pourcentage, tension, état de charge, notification de batterie faible |
 | Retour micro (sidetone) | 0 – 100 % |
 | Égaliseur matériel | 10 bandes (32 Hz – 16 kHz), ±12 dB, préréglages Plat / Basses+ / FPS / Musique / Films / Voix **et vos propres préréglages** ; enregistré dans le casque |
-| Surround virtuel 7.1 | sortie PipeWire « G933 Surround 7.1 » (HRIR MIT KEMAR), niveau par enceinte — l'équivalent du DTS Headphone:X de G HUB |
+| Surround virtuel 7.1 | sortie PipeWire « G933 Surround 7.1 » (HRIR MIT KEMAR), niveau par enceinte, mode Jeux / films ou Musique (avant en direct, arrière et côtés spatialisés) — l'équivalent du DTS Headphone:X de G HUB |
 | Micro | volume, réduction de bruit et gain automatique (WebRTC, PipeWire) |
 | Éclairage | logo G et bandes latérales séparément : éteint, fixe, respiration, arc-en-ciel ; couleur, durée du cycle, luminosité |
 | Profils | réglages nommés (sidetone, EQ, éclairage, surround), bascule automatique quand un jeu tourne |
@@ -27,7 +27,7 @@ lancées par `filter-chain.service` : ils restent actifs même application ferm�
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.2.3-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.2.4-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
