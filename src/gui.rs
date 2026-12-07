@@ -1,7 +1,11 @@
 //! GTK4 / libadwaita application window.
 
+#[path = "gui_more.rs"]
+mod more;
+
 use adw::prelude::*;
-use g933ctl::config::PRESETS;
+use g933ctl::config::{GKEY_ACTIONS, PRESETS};
+use more::More;
 use g933ctl::g933::{EffectKind, Light};
 use g933ctl::service::{self, Cmd, Link, Shared, Snapshot};
 use gtk::{gdk, gio, glib};
@@ -140,7 +144,9 @@ struct Ui {
     gkey_leds: Vec<gtk::Label>,
     divert: gtk::Switch,
     cmds: Vec<gtk::Entry>,
+    drops: Vec<gtk::DropDown>,
     cmd_deb: Debounce,
+    more: More,
     background: gtk::Switch,
     autostart: gtk::Switch,
     low: gtk::SpinButton,
@@ -232,25 +238,29 @@ impl Ui {
         divert.set_hexpand(true);
         divert.set_halign(gtk::Align::End);
         gk_head.append(&divert);
-        gk.append(&label("Activées : les touches G1-G3 lancent les commandes ci-dessous (l'application doit rester ouverte ou en arrière-plan).", "muted wrap"));
+        gk.append(&label("Activées : les touches G1-G3 déclenchent les actions ci-dessous (l'application doit rester ouverte ou en arrière-plan).", "muted wrap"));
         let mut gkey_leds = Vec::new();
         let mut cmds = Vec::new();
+        let mut drops = Vec::new();
+        let mut choices: Vec<&str> = GKEY_ACTIONS.iter().map(|(l, _)| *l).collect();
+        choices.push("Commande personnalisée…");
         for k in 0..3 {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let led = label(&format!("G{}", k + 1), "gkey");
             led.set_xalign(0.5);
+            let dd = gtk::DropDown::from_strings(&choices);
+            dd.set_hexpand(true);
             let e = gtk::Entry::new();
             e.set_hexpand(true);
-            e.set_placeholder_text(Some(match k {
-                0 => "ex. playerctl play-pause",
-                1 => "ex. playerctl next",
-                _ => "ex. wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
-            }));
+            e.set_placeholder_text(Some("commande shell, ex. notify-send coucou"));
+            e.set_visible(false);
             row.append(&led);
-            row.append(&e);
+            row.append(&dd);
             gk.append(&row);
+            gk.append(&e);
             gkey_leds.push(led);
             cmds.push(e);
+            drops.push(dd);
         }
 
         // Options
@@ -273,6 +283,10 @@ impl Ui {
         opt.append(&opt_row("Lancer à l'ouverture de session", "Démarre discrètement, sans fenêtre.", autostart.upcast_ref::<gtk::Widget>()));
         opt.append(&opt_row("Alerte batterie faible (%)", "Notification sous ce seuil. 0 = jamais.", low.upcast_ref::<gtk::Widget>()));
 
+        // Surround, microphone, profiles, custom EQ presets
+        let more = More::new();
+        eqc.append(&more.eq_row);
+
         // Layout
         let grid = gtk::Grid::new();
         grid.set_row_spacing(16);
@@ -280,10 +294,13 @@ impl Ui {
         grid.set_column_homogeneous(true);
         grid.attach(&bat, 0, 0, 1, 1);
         grid.attach(&sidec, 1, 0, 1, 1);
-        grid.attach(&eqc, 0, 1, 2, 1);
-        grid.attach(&zones_box, 0, 2, 2, 1);
-        grid.attach(&gk, 0, 3, 1, 1);
-        grid.attach(&opt, 1, 3, 1, 1);
+        grid.attach(&more.profiles_card, 0, 1, 2, 1);
+        grid.attach(&eqc, 0, 2, 2, 1);
+        grid.attach(&more.surround_card, 0, 3, 1, 1);
+        grid.attach(&more.mic_card, 1, 3, 1, 1);
+        grid.attach(&zones_box, 0, 4, 2, 1);
+        grid.attach(&gk, 0, 5, 1, 1);
+        grid.attach(&opt, 1, 5, 1, 1);
         let main = gtk::Box::new(gtk::Orientation::Vertical, 18);
         main.add_css_class("dash");
         main.append(&header);
@@ -335,7 +352,9 @@ impl Ui {
             gkey_leds,
             divert: divert.clone(),
             cmds: cmds.clone(),
+            drops: drops.clone(),
             cmd_deb: Debounce::default(),
+            more,
             background: background.clone(),
             autostart: autostart.clone(),
             low: low.clone(),
@@ -384,6 +403,27 @@ impl Ui {
                 u.cmd_deb.run(500, move || drop(tx.send(Cmd::Commands(v))));
             });
         }
+        for (k, dd) in drops.iter().enumerate() {
+            let u = ui.clone();
+            dd.connect_selected_notify(move |dd| {
+                let i = dd.selected() as usize;
+                let e = &u.cmds[k];
+                e.set_visible(i >= GKEY_ACTIONS.len());
+                if u.filling.get() {
+                    return;
+                }
+                match GKEY_ACTIONS.get(i) {
+                    Some((_, cmd)) => e.set_text(cmd),
+                    None => {
+                        if GKEY_ACTIONS.iter().any(|(_, c)| *c == e.text().as_str()) {
+                            e.set_text("");
+                        }
+                        e.grab_focus();
+                    }
+                }
+            });
+        }
+        More::connect(&ui);
         let u = ui.clone();
         background.connect_active_notify(move |s| {
             u.set_background(s.is_active());
@@ -410,8 +450,11 @@ impl Ui {
         ui.filling.set(true);
         let cfg = ui.shared.lock().unwrap().cfg.clone();
         ui.divert.set_active(cfg.gkeys.divert);
-        for (e, c) in ui.cmds.iter().zip(&cfg.gkeys.commands) {
+        for ((e, dd), c) in ui.cmds.iter().zip(&ui.drops).zip(&cfg.gkeys.commands) {
             e.set_text(c);
+            let i = GKEY_ACTIONS.iter().position(|(_, a)| a == c).unwrap_or(GKEY_ACTIONS.len());
+            dd.set_selected(i as u32);
+            e.set_visible(i >= GKEY_ACTIONS.len());
         }
         ui.background.set_active(cfg.background);
         ui.autostart.set_active(autostart_path().exists());
@@ -539,6 +582,7 @@ impl Ui {
                 led.remove_css_class("pressed");
             }
         }
+        More::refresh(self, &s, first, prev.as_ref());
         self.filling.set(false);
     }
 

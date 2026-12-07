@@ -1,5 +1,6 @@
 //! Command-line interface: `g933ctl <command>`.
 
+use g933ctl::audio;
 use g933ctl::config::{Config, PRESETS};
 use g933ctl::g933::{EffectKind, Headset, Light};
 use g933ctl::hidpp::{self, Result};
@@ -21,6 +22,11 @@ Commandes :
   light <zone> breathe <#rrggbb> [période ms] [intensité %]
   light <zone> cycle [période ms] [intensité %]
   gkeys                          affiche les appuis sur G1-G3 (Ctrl+C pour quitter)
+  surround on|off                surround virtuel 7.1 (sortie PipeWire « G933 Surround 7.1 »)
+  surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 50)
+  mic volume [0-150]             volume du micro
+  mic denoise on|off             réduction de bruit (source « G933 Micro (réduction de bruit) »)
+  mic agc on|off                 réglage automatique du gain du micro
   features                       liste brute des fonctions HID++
 
 Les réglages passés ici sont aussi enregistrés et réappliqués à chaque allumage
@@ -43,6 +49,10 @@ fn open() -> Result<Headset> {
     })?;
     h.dev.swid = hidpp::SWID_CLI;
     Ok(h)
+}
+
+fn audio_err(e: String) -> hidpp::Error {
+    hidpp::Error::Io(std::io::Error::other(format!("PipeWire : {e}")))
 }
 
 fn color(s: &str) -> u32 {
@@ -190,6 +200,44 @@ pub fn run(args: &[String]) -> Result<()> {
                     }
                 }
             }
+        }
+        ["surround", v @ ("on" | "off")] => {
+            cfg.surround.enabled = *v == "on";
+            audio::apply_surround(&cfg.surround).map_err(audio_err)?;
+        }
+        ["surround", "levels", rest @ ..] if rest.len() == 8 => {
+            for (g, v) in cfg.surround.gains.iter_mut().zip(rest) {
+                *g = num::<f32>(Some(&v.to_string()), 50.0).clamp(0.0, 200.0) / 100.0;
+            }
+            if cfg.surround.enabled {
+                audio::set_surround_gains(&cfg.surround).map_err(audio_err)?;
+            }
+        }
+        ["surround"] | ["surround", "status"] => {
+            let on = audio::node_by_name(audio::SURROUND_NODE).is_some();
+            println!("surround {}", if on { "actif" } else { "inactif" });
+            for ((sp, name), g) in audio::SPEAKERS.iter().zip(cfg.surround.gains) {
+                println!("  {sp:<4} {name:<15} {:.0} %", g * 100.0);
+            }
+        }
+        ["debug-surround-conf", hrir, target @ ..] => {
+            print!("{}", audio::surround_config(&cfg.surround, hrir, target.first().copied()));
+            return Ok(());
+        }
+        ["debug-mic-conf", target @ ..] => {
+            let m = audio::MicFx { noise_reduction: true, auto_gain: false };
+            print!("{}", audio::mic_config(&m, target.first().copied()));
+            return Ok(());
+        }
+        ["mic", "volume", v] => audio::set_mic_volume(num(Some(&v.to_string()), 100)).map_err(audio_err)?,
+        ["mic", "volume"] => println!("{} %", audio::mic_volume().map_or("?".into(), |v| v.to_string())),
+        ["mic", what @ ("denoise" | "agc"), v @ ("on" | "off")] => {
+            if *what == "denoise" {
+                cfg.mic.noise_reduction = *v == "on";
+            } else {
+                cfg.mic.auto_gain = *v == "on";
+            }
+            audio::apply_mic(&cfg.mic).map_err(audio_err)?;
         }
         _ => die(HELP),
     }

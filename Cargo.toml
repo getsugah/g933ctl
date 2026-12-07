@@ -1,6 +1,6 @@
 [package]
 name = "g933ctl"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "All-in-one control app for the Logitech G933 wireless headset (battery, sidetone, equalizer, lighting, G-keys)"
 license = "GPL-3.0-or-later"
@@ -32,6 +32,7 @@ assets = [
     { source = "packaging/70-g933ctl.rules", dest = "/usr/lib/udev/rules.d/70-g933ctl.rules", mode = "644" },
     { source = "packaging/io.github.getsugah.g933ctl.desktop", dest = "/usr/share/applications/io.github.getsugah.g933ctl.desktop", mode = "644" },
     { source = "packaging/io.github.getsugah.g933ctl.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.getsugah.g933ctl.svg", mode = "644" },
+    { source = "data/hrir-kemar-7.1.wav", dest = "/usr/share/g933ctl/hrir-kemar-7.1.wav", mode = "644" },
     { source = "README.md", dest = "/usr/share/doc/g933ctl/README.md", mode = "644", doc = true },
     { source = "LICENSE", dest = "/usr/share/licenses/g933ctl/LICENSE", mode = "644", doc = true },
 ]
@@ -41,3 +42,8 @@ post_uninstall_script = "packaging/rpm/post_uninstall.sh"
 [package.metadata.generate-rpm.requires]
 gtk4 = ">= 4.12"
 libadwaita = ">= 1.5"
+pipewire-utils = "*"
+wireplumber = "*"
+
+[package.metadata.generate-rpm.recommends]
+playerctl = "*"

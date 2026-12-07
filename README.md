@@ -9,17 +9,25 @@ et probablement le G935 (`046d:0a87`, non testé) : interface GTK4 / libadwaita 
 |---|---|
 | Batterie | pourcentage, tension, état de charge, notification de batterie faible |
 | Retour micro (sidetone) | 0 – 100 % |
-| Égaliseur matériel | 10 bandes (32 Hz – 16 kHz), ±12 dB, préréglages Plat / Basses+ / FPS / Musique / Films / Voix |
+| Égaliseur matériel | 10 bandes (32 Hz – 16 kHz), ±12 dB, préréglages Plat / Basses+ / FPS / Musique / Films / Voix **et vos propres préréglages** ; enregistré dans le casque |
+| Surround virtuel 7.1 | sortie PipeWire « G933 Surround 7.1 » (HRIR MIT KEMAR), niveau par enceinte — l'équivalent du DTS Headphone:X de G HUB |
+| Micro | volume, réduction de bruit et gain automatique (WebRTC, PipeWire) |
 | Éclairage | logo G et bandes latérales séparément : éteint, fixe, respiration, arc-en-ciel ; couleur, durée du cycle, luminosité |
-| Touches G1-G3 | lancer une commande au choix (ex. `playerctl play-pause`) — *à confirmer sur le matériel* |
+| Profils | réglages nommés (sidetone, EQ, éclairage, surround), bascule automatique quand un jeu tourne |
+| Touches G1-G3 | actions prêtes (lecture/pause, pistes, volume, couper le micro, surround, profil suivant, EQ suivant, éclairage on/off) ou commande libre — *événements à confirmer sur le matériel* |
 | Arrière-plan | réglages réappliqués à chaque allumage du casque, démarrage à l'ouverture de session |
 
-Les réglages sont enregistrés dans `~/.config/g933ctl/config.json`.
+Non repris de G HUB : la mise à jour du firmware (format propriétaire, risque de rendre le
+casque inutilisable) et le délai d'extinction automatique (absent du firmware du G933).
+
+Les réglages sont enregistrés dans `~/.config/g933ctl/config.json`. Le surround et le filtre
+micro sont des configurations PipeWire (`~/.config/pipewire/filter-chain.conf.d/g933ctl-*.conf`)
+lancées par `filter-chain.service` : ils restent actifs même application fermée.
 
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.1.1-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.2.0-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
@@ -39,7 +47,19 @@ g933ctl light strips breathe '#19d6d0' 4000 100
 g933ctl light all cycle 10000
 g933ctl light all off
 g933ctl gkeys                 affiche les appuis sur G1-G3
+g933ctl surround on|off       surround virtuel 7.1
+g933ctl surround levels 50 50 60 40 50 50 50 50     FL FR FC LFE RL RR SL SR (%)
+g933ctl mic volume 80
+g933ctl mic denoise on|off    réduction de bruit
+g933ctl mic agc on|off        gain automatique
 ```
+
+## Données HRTF
+
+Le surround utilise les mesures du mannequin KEMAR du MIT : Bill Gardner et Keith Martin,
+*HRTF Measurements of a KEMAR Dummy-Head Microphone*, MIT Media Lab, 1994.
+`data/hrir-kemar-7.1.wav` est produit par `tools/make_hrir.py` à partir du jeu « compact »
+(enceintes à ±30°, 0°, ±90°, ±150°).
 
 ## Compilation
 

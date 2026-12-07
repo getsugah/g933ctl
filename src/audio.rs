@@ -1,0 +1,372 @@
+//! PC-side audio features, done with PipeWire (the headset itself only does stereo):
+//! virtual 7.1 surround (HRIR convolution, like G HUB's DTS Headphone:X) and microphone
+//! noise reduction (WebRTC). Both run in the user's `filter-chain.service`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::process::Command;
+
+pub const SPEAKERS: [(&str, &str); 8] = [
+    ("FL", "Avant gauche"),
+    ("FR", "Avant droite"),
+    ("FC", "Centre"),
+    ("LFE", "Caisson"),
+    ("RL", "Arrière gauche"),
+    ("RR", "Arrière droite"),
+    ("SL", "Côté gauche"),
+    ("SR", "Côté droit"),
+];
+
+pub const SURROUND_NODE: &str = "g933ctl_surround";
+pub const MIC_NODE: &str = "g933ctl_mic";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Surround {
+    pub enabled: bool,
+    /// Linear gain per speaker, in SPEAKERS order.
+    pub gains: [f32; 8],
+}
+
+impl Default for Surround {
+    fn default() -> Self {
+        Self { enabled: false, gains: [0.5; 8] }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MicFx {
+    pub noise_reduction: bool,
+    pub auto_gain: bool,
+}
+
+/// Where the HRIR file is: next to the binary in a dev tree, else the installed copy.
+pub fn hrir_path() -> PathBuf {
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/hrir-kemar-7.1.wav");
+    let sys = PathBuf::from("/usr/share/g933ctl/hrir-kemar-7.1.wav");
+    if sys.exists() || !dev.exists() {
+        sys
+    } else {
+        dev
+    }
+}
+
+fn conf_dir() -> PathBuf {
+    crate::config::dir().parent().unwrap_or(std::path::Path::new(".")).join("pipewire/filter-chain.conf.d")
+}
+
+fn surround_conf() -> PathBuf {
+    conf_dir().join("g933ctl-surround.conf")
+}
+
+fn mic_conf() -> PathBuf {
+    conf_dir().join("g933ctl-mic.conf")
+}
+
+// ── PipeWire graph lookups ────────────────────────────────────────────
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub id: u64,
+    pub name: String,
+    pub class: String,
+    pub props: Value,
+}
+
+pub fn nodes() -> Vec<Node> {
+    let Ok(out) = Command::new("pw-dump").arg("-N").output() else { return Vec::new() };
+    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else { return Vec::new() };
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["type"] == "PipeWire:Interface:Node")
+        .filter_map(|o| {
+            let p = &o["info"]["props"];
+            Some(Node {
+                id: o["id"].as_u64()?,
+                name: p["node.name"].as_str()?.to_string(),
+                class: p["media.class"].as_str().unwrap_or("").to_string(),
+                props: p.clone(),
+            })
+        })
+        .collect()
+}
+
+fn is_g933(n: &Node) -> bool {
+    let s = |k: &str| n.props[k].as_str().unwrap_or("").to_ascii_lowercase();
+    (s("device.vendor.id") == "0x046d" && matches!(s("device.product.id").as_str(), "0x0a5b" | "0x0a87"))
+        || n.name.contains("G933")
+        || n.name.contains("G935")
+}
+
+/// The headset's own ALSA sink / source.
+pub fn headset_node(class: &str) -> Option<Node> {
+    nodes().into_iter().find(|n| n.class == class && is_g933(n) && !n.name.starts_with("g933ctl"))
+}
+
+pub fn node_by_name(name: &str) -> Option<Node> {
+    nodes().into_iter().find(|n| n.name == name)
+}
+
+fn wpctl(args: &[&str]) -> Result<String, String> {
+    let o = Command::new("wpctl").args(args).output().map_err(|e| format!("wpctl : {e}"))?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
+/// Wait (up to ~4 s) for a node to show up, then make it the default.
+fn set_default_when_ready(name: &str) -> Result<(), String> {
+    for _ in 0..20 {
+        if let Some(n) = node_by_name(name) {
+            return wpctl(&["set-default", &n.id.to_string()]).map(drop);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err(format!("le nœud {name} n'est pas apparu"))
+}
+
+fn set_default_headset(class: &str) {
+    if let Some(n) = headset_node(class) {
+        let _ = wpctl(&["set-default", &n.id.to_string()]);
+    }
+}
+
+// ── filter-chain service ─────────────────────────────────────────────
+
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let o = Command::new("systemctl").arg("--user").args(args).output().map_err(|e| format!("systemctl : {e}"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
+/// Restart filter-chain.service so it reloads its config directory. It is left enabled:
+/// some distributions enable it by default, and with no config it does nothing.
+fn reload_service() -> Result<(), String> {
+    systemctl(&["enable", "filter-chain.service"])?;
+    systemctl(&["restart", "filter-chain.service"])
+}
+
+fn write(path: &PathBuf, text: &str) -> Result<(), String> {
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| format!("{} : {e}", path.display()))
+}
+
+fn remove(path: &PathBuf) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+// ── Surround ─────────────────────────────────────────────────────────
+
+pub fn surround_config(s: &Surround, hrir: &str, target: Option<&str>) -> String {
+    let mut nodes = String::new();
+    let mut links = String::new();
+    let mut inputs = Vec::new();
+    for (i, (sp, _)) in SPEAKERS.iter().enumerate() {
+        nodes += &format!("            {{ type = builtin label = copy name = copy{sp} }}\n");
+        for (e, ear) in ["L", "R"].iter().enumerate() {
+            nodes += &format!(
+                "            {{ type = builtin label = convolver name = conv{sp}_{ear} config = {{ filename = \"{hrir}\" channel = {} }} }}\n",
+                2 * i + e
+            );
+            links += &format!("            {{ output = \"copy{sp}:Out\" input = \"conv{sp}_{ear}:In\" }}\n");
+            links += &format!("            {{ output = \"conv{sp}_{ear}:Out\" input = \"mix{ear}:In {}\" }}\n", i + 1);
+        }
+        inputs.push(format!("\"copy{sp}:In\""));
+    }
+    let gains: String = s.gains.iter().enumerate().map(|(i, g)| format!(" \"Gain {}\" = {g:.3}", i + 1)).collect();
+    for ear in ["L", "R"] {
+        nodes += &format!("            {{ type = builtin label = mixer name = mix{ear} control = {{{gains} }} }}\n");
+    }
+    let target = target.map(|t| format!("            target.object = \"{t}\"\n")).unwrap_or_default();
+    format!(
+        r#"# Généré par g933ctl — surround virtuel 7.1 (HRIR MIT KEMAR). Ne pas modifier à la main.
+context.modules = [
+{{ name = libpipewire-module-filter-chain
+  flags = [ nofail ]
+  args = {{
+    node.description = "G933 Surround 7.1"
+    media.name = "G933 Surround 7.1"
+    filter.graph = {{
+        nodes = [
+{nodes}        ]
+        links = [
+{links}        ]
+        inputs = [ {inputs} ]
+        outputs = [ "mixL:Out" "mixR:Out" ]
+    }}
+    capture.props = {{
+        node.name = "{SURROUND_NODE}"
+        media.class = Audio/Sink
+        audio.channels = 8
+        audio.position = [ FL FR FC LFE RL RR SL SR ]
+        device.icon-name = "audio-headset"
+    }}
+    playback.props = {{
+        node.name = "{SURROUND_NODE}.out"
+        node.passive = true
+        audio.channels = 2
+        audio.position = [ FL FR ]
+        stream.dont-remix = true
+{target}    }}
+  }}
+}}
+]
+"#,
+        inputs = inputs.join(" ")
+    )
+}
+
+pub fn apply_surround(s: &Surround) -> Result<(), String> {
+    if !s.enabled {
+        let was = surround_conf().exists();
+        remove(&surround_conf())?;
+        if was {
+            reload_service()?;
+            set_default_headset("Audio/Sink");
+        }
+        return Ok(());
+    }
+    // Without the headset's sink the filter could end up playing into itself.
+    let target = headset_node("Audio/Sink").map(|n| n.name).ok_or("sortie audio du casque introuvable : branchez le dongle")?;
+    let text = surround_config(s, &hrir_path().display().to_string(), Some(&target));
+    if std::fs::read_to_string(surround_conf()).ok().as_deref() == Some(text.as_str()) && node_by_name(SURROUND_NODE).is_some() {
+        return Ok(());
+    }
+    write(&surround_conf(), &text)?;
+    reload_service()?;
+    set_default_when_ready(SURROUND_NODE)
+}
+
+/// Change speaker levels on the running filter without restarting it (and save them in the
+/// config file for next time).
+pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
+    let Some(n) = node_by_name(SURROUND_NODE) else { return apply_surround(s) };
+    let mut params = String::new();
+    for ear in ["L", "R"] {
+        for (i, g) in s.gains.iter().enumerate() {
+            params += &format!(" \"mix{ear}:Gain {}\" {g:.3}", i + 1);
+        }
+    }
+    let o = Command::new("pw-cli")
+        .args(["set-param", &n.id.to_string(), "Props", &format!("{{ params = [{params} ] }}")])
+        .output()
+        .map_err(|e| format!("pw-cli : {e}"))?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    let target = headset_node("Audio/Sink").map(|n| n.name);
+    write(&surround_conf(), &surround_config(s, &hrir_path().display().to_string(), target.as_deref()))
+}
+
+// ── Microphone ───────────────────────────────────────────────────────
+
+pub fn mic_config(m: &MicFx, target: Option<&str>) -> String {
+    let target = target.map(|t| format!("        target.object = \"{t}\"\n")).unwrap_or_default();
+    format!(
+        r#"# Généré par g933ctl — micro avec réduction de bruit (WebRTC). Ne pas modifier à la main.
+context.modules = [
+{{ name = libpipewire-module-echo-cancel
+  args = {{
+    library.name = aec/libspa-aec-webrtc
+    monitor.mode = true
+    aec.args = {{
+        webrtc.noise_suppression = {ns}
+        webrtc.transient_suppression = {ns}
+        webrtc.high_pass_filter = true
+        webrtc.gain_control = {agc}
+        webrtc.voice_detection = false
+    }}
+    capture.props = {{
+        node.name = "{MIC_NODE}.capture"
+        node.passive = true
+{target}    }}
+    source.props = {{
+        node.name = "{MIC_NODE}"
+        node.description = "G933 Micro (réduction de bruit)"
+        device.icon-name = "audio-headset"
+    }}
+  }}
+}}
+]
+"#,
+        ns = m.noise_reduction,
+        agc = m.auto_gain
+    )
+}
+
+pub fn apply_mic(m: &MicFx) -> Result<(), String> {
+    if !m.noise_reduction && !m.auto_gain {
+        let was = mic_conf().exists();
+        remove(&mic_conf())?;
+        if was {
+            reload_service()?;
+            set_default_headset("Audio/Source");
+        }
+        return Ok(());
+    }
+    let target = headset_node("Audio/Source").map(|n| n.name).ok_or("micro du casque introuvable : branchez le dongle")?;
+    let text = mic_config(m, Some(&target));
+    if std::fs::read_to_string(mic_conf()).ok().as_deref() == Some(text.as_str()) && node_by_name(MIC_NODE).is_some() {
+        return Ok(());
+    }
+    write(&mic_conf(), &text)?;
+    reload_service()?;
+    set_default_when_ready(MIC_NODE)
+}
+
+/// Microphone volume of the headset's source, 0..=150 %.
+pub fn mic_volume() -> Option<u32> {
+    let n = headset_node("Audio/Source")?;
+    let out = wpctl(&["get-volume", &n.id.to_string()]).ok()?;
+    let v: f64 = out.split_whitespace().nth(1)?.parse().ok()?;
+    Some((v * 100.0).round() as u32)
+}
+
+pub fn set_mic_volume(pct: u32) -> Result<(), String> {
+    let n = headset_node("Audio/Source").ok_or("micro du casque introuvable dans PipeWire")?;
+    wpctl(&["set-volume", &n.id.to_string(), &format!("{:.2}", pct.min(150) as f64 / 100.0)]).map(drop)
+}
+
+/// What the audio side looks like right now (polled by the app).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Status {
+    /// PipeWire reachable.
+    pub pipewire: bool,
+    /// The headset's sink is in the graph.
+    pub headset: bool,
+    pub surround_running: bool,
+    pub mic_running: bool,
+    pub mic_volume: Option<u32>,
+}
+
+pub fn status() -> Status {
+    let ns = nodes();
+    let mut s = Status { pipewire: !ns.is_empty(), ..Default::default() };
+    s.headset = ns.iter().any(|n| n.class == "Audio/Sink" && is_g933(n) && !n.name.starts_with("g933ctl"));
+    s.surround_running = ns.iter().any(|n| n.name == SURROUND_NODE);
+    s.mic_running = ns.iter().any(|n| n.name == MIC_NODE);
+    if let Some(src) = ns.iter().find(|n| n.class == "Audio/Source" && is_g933(n) && !n.name.starts_with("g933ctl")) {
+        s.mic_volume = wpctl(&["get-volume", &src.id.to_string()])
+            .ok()
+            .and_then(|o| o.split_whitespace().nth(1)?.parse::<f64>().ok())
+            .map(|v| (v * 100.0).round() as u32);
+    }
+    s
+}
+
+/// Toggle surround (used by the G-key action "surround").
+pub fn toggle_surround(s: &mut Surround) -> Result<(), String> {
+    s.enabled = node_by_name(SURROUND_NODE).is_none();
+    apply_surround(s)
+}
