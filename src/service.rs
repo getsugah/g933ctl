@@ -108,6 +108,8 @@ pub fn spawn() -> (Shared, Sender<Cmd>) {
                 viz,
                 viz_sent: (u32::MAX, u32::MAX),
                 viz_next: Instant::now(),
+                viz_inflight: 0,
+                viz_last_send: Instant::now(),
             }
             .run()
         })
@@ -160,6 +162,10 @@ struct Worker {
     /// Last colours sent (logo, strips) and when the next frame is due.
     viz_sent: (u32, u32),
     viz_next: Instant,
+    /// LED writes sent without waiting and not yet answered (flow control: the wireless
+    /// link handles ~17 commands/s, ~60 ms round-trip), and when the last one was sent.
+    viz_inflight: u32,
+    viz_last_send: Instant,
 }
 
 const BATTERY_POLL: Duration = Duration::from_secs(30);
@@ -167,6 +173,8 @@ const OFF_POLL: Duration = Duration::from_secs(2);
 const PROC_SCAN: Duration = Duration::from_secs(3);
 /// At most 25 LED frames per second (each zone write is one HID++ request over the air).
 const VIZ_FRAME: Duration = Duration::from_millis(40);
+/// Unanswered LED writes allowed at once (measured: more makes a backlog build up).
+const VIZ_MAX_INFLIGHT: u32 = 2;
 
 impl Worker {
     fn snap(&self) -> std::sync::MutexGuard<'_, Snapshot> {
@@ -312,7 +320,13 @@ impl Worker {
                                 held = mask;
                                 self.gkeys(&mut h, on, mask, pressed);
                             }
-                            Event::Other(_) => {}
+                            Event::Other(m) => {
+                                // late reply to a visualizer LED write
+                                let ours = Some(m.feature) == h.led_index() && m.function == 3 && m.swid == crate::hidpp::SWID_GUI;
+                                if ours || m.feature == 0xff {
+                                    self.viz_inflight = self.viz_inflight.saturating_sub(1);
+                                }
+                            }
                         }
                     }
                 }
@@ -629,7 +643,13 @@ impl Worker {
         let Some(a) = &self.viz else { return Ok(()) };
         let lv = *a.levels.lock().unwrap();
         let (logo, strips) = crate::viz::colors(&self.cfg.viz, &lv);
-        let zones = self.snap().zones.clone();
+        let mut zones = self.snap().zones.clone();
+        // strips first: when only one slot is free they get it
+        zones.sort_by_key(|z| z.key == "logo");
+        // replies lost (headset off…): do not stay blocked
+        if self.viz_inflight > 0 && self.viz_last_send.elapsed() > Duration::from_millis(300) {
+            self.viz_inflight = 0;
+        }
         for z in zones {
             let (c, last) = match z.key.as_str() {
                 "logo" => (logo, self.viz_sent.0),
@@ -638,7 +658,12 @@ impl Worker {
             if last != u32::MAX && crate::viz::color_delta(c, last) < 6 {
                 continue;
             }
-            h.set_light(z.index, &Light { effect: EffectKind::Static, color: c, ..Light::default() })?;
+            if self.viz_inflight >= VIZ_MAX_INFLIGHT {
+                continue; // radio busy: the next frame sends the newest colour
+            }
+            h.set_light_nowait(z.index, &Light { effect: EffectKind::Static, color: c, ..Light::default() })?;
+            self.viz_inflight += 1;
+            self.viz_last_send = Instant::now();
             if z.key == "logo" {
                 self.viz_sent.0 = c;
             } else {

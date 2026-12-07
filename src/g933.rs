@@ -325,6 +325,19 @@ impl Headset {
     }
 
     pub fn set_light(&mut self, zone: u8, l: &Light) -> Result<()> {
+        let (f, p) = self.light_payload(zone, l)?;
+        self.dev.request(f, 3, &p)?;
+        Ok(())
+    }
+
+    /// Same as `set_light` but does not wait for the headset's reply (for fast animations:
+    /// a wireless round-trip takes ~60 ms). The reply comes back later as an event.
+    pub fn set_light_nowait(&mut self, zone: u8, l: &Light) -> Result<()> {
+        let (f, p) = self.light_payload(zone, l)?;
+        self.dev.send(f, 3, &p)
+    }
+
+    fn light_payload(&mut self, zone: u8, l: &Light) -> Result<(u8, [u8; 13])> {
         let f = Self::idx(self.idx_led, F_LED)?;
         self.probe()?;
         let z = self.zones.iter().find(|z| z.index == zone).ok_or(Error::Protocol(3))?;
@@ -348,8 +361,12 @@ impl Headset {
                 q[7] = l.intensity.clamp(1, 100);
             }
         }
-        self.dev.request(f, 3, &p)?;
-        Ok(())
+        Ok((f, p))
+    }
+
+    /// LED feature index (to recognise late replies / errors of `set_light_nowait`).
+    pub fn led_index(&self) -> Option<u8> {
+        self.idx_led
     }
 
     /// Divert G-keys to software (true) or let the headset handle them (false).

@@ -144,6 +144,19 @@ impl Device {
         Ok(Some(Message { feature: buf[2], function: buf[3] >> 4, swid: buf[3] & 0x0f, params }))
     }
 
+    /// Send a request without waiting for the reply (it arrives later as a message).
+    pub fn send(&mut self, feature: u8, function: u8, params: &[u8]) -> Result<()> {
+        let mut pkt = [0u8; LONG_LEN];
+        pkt[0] = REPORT_LONG;
+        pkt[1] = DEVICE_INDEX;
+        pkt[2] = feature;
+        pkt[3] = (function << 4) | self.swid;
+        let n = params.len().min(16);
+        pkt[4..4 + n].copy_from_slice(&params[..n]);
+        self.file.write_all(&pkt)?;
+        Ok(())
+    }
+
     /// Send a request and wait for its reply.
     pub fn request(&mut self, feature: u8, function: u8, params: &[u8]) -> Result<[u8; 16]> {
         let mut pkt = [0u8; LONG_LEN];

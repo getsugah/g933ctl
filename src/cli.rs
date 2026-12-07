@@ -256,6 +256,101 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             return Ok(());
         }
+        ["debug-viz-leds", secs, rest @ ..] => {
+            let nowait = rest.first() == Some(&"nowait");
+            // drives the real LEDs from the music for a while, measures the HID round-trips,
+            // then restores the lighting found at start
+            let mut h = open()?;
+            h.probe()?;
+            let zones = h.zones.clone();
+            let saved: Vec<(u8, Light)> = zones.iter().map(|z| Ok((z.index, h.light(z.index)?))).collect::<Result<_>>()?;
+            let a = g933ctl::viz::Analyzer::start(1.0);
+            let vcfg = g933ctl::viz::VizConfig { mode: g933ctl::viz::VizMode::Spectrum, ..Default::default() };
+            let start = std::time::Instant::now();
+            let end = start + Duration::from_secs(num(Some(&secs.to_string()), 15));
+            let (mut frames, mut writes, mut worst, mut total) = (0u32, 0u32, Duration::ZERO, Duration::ZERO);
+            let mut last = (u32::MAX, u32::MAX);
+            let (mut acks, mut errors, mut last_err) = (0u32, 0u32, Vec::new());
+            let (mut inflight, mut skipped, mut traced) = (0u32, 0u32, 0u32);
+            while std::time::Instant::now() < end {
+                let t = std::time::Instant::now();
+                let l = *a.levels.lock().unwrap();
+                let (logo, strips) = g933ctl::viz::colors(&vcfg, &l);
+                // strips first: when only one slot is free they get it
+                let mut order: Vec<_> = zones.iter().collect();
+                order.sort_by_key(|z| z.key() == "logo");
+                for z in order {
+                    let (c, prev) = if z.key() == "logo" { (logo, &mut last.0) } else { (strips, &mut last.1) };
+                    if *prev != u32::MAX && g933ctl::viz::color_delta(c, *prev) < 6 {
+                        continue;
+                    }
+                    if nowait && inflight >= 2 {
+                        skipped += 1;
+                        continue;
+                    }
+                    let w = std::time::Instant::now();
+                    let l = Light { effect: EffectKind::Static, color: c, ..Light::default() };
+                    if nowait {
+                        h.set_light_nowait(z.index, &l)?;
+                        inflight += 1;
+                    } else {
+                        h.set_light(z.index, &l)?;
+                    }
+                    let d = w.elapsed();
+                    worst = worst.max(d);
+                    total += d;
+                    writes += 1;
+                    *prev = c;
+                }
+                frames += 1;
+                if nowait {
+                    for ev in h.events(Duration::ZERO)? {
+                        if let g933ctl::g933::Event::Other(m) = ev {
+                            if std::env::var_os("G933CTL_TRACE").is_some() && traced < 25 {
+                                traced += 1;
+                                eprintln!("msg feat {} fn {} swid {:#x} {:02x?}", m.feature, m.function, m.swid, &m.params[..6]);
+                            }
+                            if Some(m.feature) == h.led_index() && m.function == 3 && m.swid == h.dev.swid {
+                                acks += 1;
+                                inflight = inflight.saturating_sub(1);
+                            } else if m.feature == 0xff {
+                                errors += 1;
+                                inflight = inflight.saturating_sub(1);
+                                last_err = m.params[0..3].to_vec();
+                            }
+                        }
+                    }
+                }
+                let spent = t.elapsed();
+                if spent < Duration::from_millis(40) {
+                    std::thread::sleep(Duration::from_millis(40) - spent);
+                }
+            }
+            let secs = start.elapsed().as_secs_f32();
+            if nowait {
+                // late replies
+                for ev in h.events(Duration::from_millis(500))? {
+                    if let g933ctl::g933::Event::Other(m) = ev {
+                        if Some(m.feature) == h.led_index() && m.function == 3 && m.swid == h.dev.swid {
+                            acks += 1;
+                        } else if m.feature == 0xff {
+                            errors += 1;
+                        }
+                    }
+                }
+                println!("sans attente (2 en vol max) : {acks} réponses OK, {errors} erreurs {last_err:02x?}, {skipped} mises à jour sautées (radio occupée)");
+            }
+            for (z, l) in &saved {
+                h.set_light(*z, l)?;
+            }
+            println!(
+                "{frames} images en {secs:.1} s ({:.1} img/s), {writes} écritures LED, durée moyenne {:.1} ms, pire {:.1} ms ; éclairage d'origine remis",
+                frames as f32 / secs,
+                if writes > 0 { total.as_secs_f32() * 1000.0 / writes as f32 } else { 0.0 },
+                worst.as_secs_f32() * 1000.0
+            );
+            return Ok(());
+        }
         ["debug-viz", secs] => {
             let a = g933ctl::viz::Analyzer::start(1.0);
             let cfg = g933ctl::viz::VizConfig { mode: g933ctl::viz::VizMode::Spectrum, ..Default::default() };
