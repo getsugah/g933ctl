@@ -2,6 +2,8 @@
 
 #[path = "gui_more.rs"]
 mod more;
+#[path = "gui_tray.rs"]
+mod tray;
 
 use adw::prelude::*;
 use g933ctl::config::{GKEY_ACTIONS, PRESETS};
@@ -151,6 +153,9 @@ struct Ui {
     autostart: gtk::Switch,
     low: gtk::SpinButton,
     hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+    tray: Option<ksni::blocking::Handle<tray::Tray>>,
+    tray_rx: std::sync::mpsc::Receiver<tray::TrayEvent>,
+    tray_state: RefCell<tray::State>,
     prev: RefCell<Option<Snapshot>>,
     notified_low: Cell<bool>,
 }
@@ -166,6 +171,8 @@ impl Ui {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
         let (shared, tx) = service::spawn();
+        let (tray_tx, tray_rx) = std::sync::mpsc::channel();
+        let tray = tray::spawn(tx.clone(), tray_tx);
 
         // Header
         let brand = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -311,6 +318,9 @@ impl Ui {
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
         hb.add_css_class("flat");
+        let quit_btn = gtk::Button::from_icon_name("application-exit-symbolic");
+        quit_btn.set_tooltip_text(Some("Quitter complètement (arrête aussi l'arrière-plan)"));
+        hb.pack_end(&quit_btn);
         tv.add_top_bar(&hb);
         tv.set_content(Some(&scroll));
         let window = adw::ApplicationWindow::builder()
@@ -360,6 +370,9 @@ impl Ui {
             autostart: autostart.clone(),
             low: low.clone(),
             hold: RefCell::new(None),
+            tray,
+            tray_rx,
+            tray_state: RefCell::new(tray::State { link: "?".into(), ..Default::default() }),
             prev: RefCell::new(None),
             notified_low: Cell::new(false),
         });
@@ -466,10 +479,38 @@ impl Ui {
         let u = ui.clone();
         glib::timeout_add_local(Duration::from_millis(200), move || {
             u.refresh();
+            while let Ok(ev) = u.tray_rx.try_recv() {
+                match ev {
+                    tray::TrayEvent::Show => u.window.present(),
+                    tray::TrayEvent::Quit => u.quit(),
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+        let u = ui.clone();
+        quit_btn.connect_clicked(move |_| u.quit());
+        // After a package upgrade the old instance would keep running (and keep answering
+        // new launches, since the app is single-instance): restart on the new binary.
+        let u = ui.clone();
+        glib::timeout_add_local(Duration::from_secs(5), move || {
+            if binary_replaced() {
+                restart_on_new_binary(&u);
+                return glib::ControlFlow::Break;
+            }
             glib::ControlFlow::Continue
         });
         ui.refresh();
         ui
+    }
+
+    fn quit(&self) {
+        self.hold.borrow_mut().take();
+        if let Some(t) = &self.tray {
+            t.shutdown();
+        }
+        if let Some(app) = self.window.application() {
+            app.quit();
+        }
     }
 
     fn send(&self, c: Cmd) {
@@ -584,6 +625,14 @@ impl Ui {
             }
         }
         More::refresh(self, &s, first, prev.as_ref());
+        let ts = tray::State::from(&s);
+        if *self.tray_state.borrow() != ts {
+            if let Some(t) = &self.tray {
+                let st = ts.clone();
+                t.update(move |tr| tr.state = st);
+            }
+            *self.tray_state.borrow_mut() = ts;
+        }
         self.filling.set(false);
     }
 
@@ -768,6 +817,31 @@ impl ZoneUi {
         self.speed_v.set_text(&format!("{:.1} s", l.period_ms as f64 / 1000.0));
         self.intensity.set_value(l.intensity as f64);
         self.intensity_v.set_text(&format!("{} %", l.intensity));
+    }
+}
+
+// ── Upgrade handling ──────────────────────────────────────────────────
+
+/// True when the executable we run from was replaced or removed on disk.
+fn binary_replaced() -> bool {
+    std::fs::read_link("/proc/self/exe").is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
+}
+
+fn restart_on_new_binary(ui: &Ui) {
+    let exe = std::fs::read_link("/proc/self/exe")
+        .map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+        .unwrap_or_else(|_| "g933ctl".into());
+    if !std::path::Path::new(&exe).exists() {
+        eprintln!("{exe} a été désinstallé : arrêt");
+    } else {
+        let bg = if ui.window.is_visible() { "" } else { " --background" };
+        eprintln!("{exe} a été mis à jour : redémarrage");
+        // start the new binary once this instance has released the application id
+        let _ = std::process::Command::new("sh").arg("-c").arg(format!("sleep 1; exec '{exe}'{bg}")).spawn();
+    }
+    if let Some(app) = ui.window.application() {
+        ui.hold.borrow_mut().take();
+        app.quit();
     }
 }
 

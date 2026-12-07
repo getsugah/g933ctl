@@ -15,7 +15,7 @@ et probablement le G935 (`046d:0a87`, non testé) : interface GTK4 / libadwaita 
 | Éclairage | logo G et bandes latérales séparément : éteint, fixe, respiration, arc-en-ciel ; couleur, durée du cycle, luminosité |
 | Profils | réglages nommés (sidetone, EQ, éclairage, surround), bascule automatique quand un jeu tourne |
 | Touches G1-G3 | actions prêtes (lecture/pause, pistes, volume, couper le micro, surround, profil suivant, EQ suivant, éclairage on/off) ou commande libre — *événements à confirmer sur le matériel* |
-| Arrière-plan | réglages réappliqués à chaque allumage du casque, démarrage à l'ouverture de session |
+| Arrière-plan | réglages réappliqués à chaque allumage du casque, démarrage à l'ouverture de session ; icône dans la zone de notification (batterie, surround, profil, **Quitter**) ; redémarrage automatique après une mise à jour du paquet |
 
 Non repris de G HUB : la mise à jour du firmware (format propriétaire, risque de rendre le
 casque inutilisable) et le délai d'extinction automatique (absent du firmware du G933).
@@ -27,7 +27,7 @@ lancées par `filter-chain.service` : ils restent actifs même application ferm�
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.2.1-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.2.2-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
