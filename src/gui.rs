@@ -429,6 +429,9 @@ impl Ui {
         }) {
             window.set_default_size(w, h);
         }
+        if std::env::var_os("G933CTL_MAXIMIZE").is_some() {
+            window.maximize();
+        }
 
         let ui = Rc::new(Ui {
             window,
