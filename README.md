@@ -27,7 +27,7 @@ lancées par `filter-chain.service` : ils restent actifs même application ferm�
 ## Installation (Fedora)
 
 ```sh
-sudo dnf install ./g933ctl-0.2.0-1.x86_64.rpm
+sudo dnf install ./g933ctl-0.2.1-1.x86_64.rpm
 ```
 
 Le paquet installe une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur

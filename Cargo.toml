@@ -1,6 +1,6 @@
 [package]
 name = "g933ctl"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "All-in-one control app for the Logitech G933 wireless headset (battery, sidetone, equalizer, lighting, G-keys)"
 license = "GPL-3.0-or-later"

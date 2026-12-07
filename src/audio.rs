@@ -27,12 +27,70 @@ pub struct Surround {
     pub enabled: bool,
     /// Linear gain per speaker, in SPEAKERS order.
     pub gains: [f32; 8],
+    /// User HRIR file (HeSuVi 14-channel WAV, e.g. a DTS Headphone:X capture), copied into
+    /// the config directory. None = the bundled KEMAR set.
+    pub hrir: Option<String>,
 }
 
 impl Default for Surround {
     fn default() -> Self {
-        Self { enabled: false, gains: [0.5; 8] }
+        // 0.7: stereo through the virtual front speakers is about as loud as plain stereo
+        Self { enabled: false, gains: [0.7; 8], hrir: None }
     }
+}
+
+/// Number of channels of a WAV file (reads the "fmt " chunk).
+pub fn wav_channels(path: &std::path::Path) -> Result<u16, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err("ce n'est pas un fichier WAV".into());
+    }
+    let mut i = 12;
+    while i + 8 <= b.len() {
+        let size = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        if &b[i..i + 4] == b"fmt " && i + 12 <= b.len() {
+            return Ok(u16::from_le_bytes([b[i + 10], b[i + 11]]));
+        }
+        i += 8 + size + (size & 1);
+    }
+    Err("en-tête WAV sans bloc « fmt »".into())
+}
+
+/// Channel of the HRIR file for (speaker index in SPEAKERS order, ear 0 = left / 1 = right).
+fn hrir_channel(channels: u16, speaker: usize, ear: usize) -> usize {
+    if channels == 14 {
+        // HeSuVi layout (see PipeWire's sink-virtual-surround-7.1-hesuvi.conf); LFE uses FC.
+        const T: [[usize; 2]; 8] = [[0, 1], [8, 7], [6, 13], [6, 13], [4, 5], [12, 11], [2, 3], [10, 9]];
+        T[speaker][ear]
+    } else {
+        2 * speaker + ear
+    }
+}
+
+/// Validate a user HRIR file and copy it into ~/.config/g933ctl/hrir/. Returns the copy's path.
+pub fn import_hrir(src: &std::path::Path) -> Result<String, String> {
+    let ch = wav_channels(src)?;
+    if ch != 14 && ch != 16 {
+        return Err(format!("{ch} canaux : il faut un fichier HeSuVi à 14 canaux (ex. dtshx.wav)"));
+    }
+    let dir = crate::config::dir().join("hrir");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = src.file_name().ok_or("nom de fichier invalide")?;
+    let dst = dir.join(name);
+    if src != dst {
+        std::fs::copy(src, &dst).map_err(|e| format!("copie : {e}"))?;
+    }
+    Ok(dst.display().to_string())
+}
+
+/// HRIR file in use and its channel count.
+fn hrir_in_use(s: &Surround) -> Result<(String, u16), String> {
+    let path = match &s.hrir {
+        Some(p) => PathBuf::from(p),
+        None => hrir_path(),
+    };
+    let ch = wav_channels(&path)?;
+    Ok((path.display().to_string(), ch))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -168,7 +226,7 @@ fn remove(path: &PathBuf) -> Result<(), String> {
 
 // ── Surround ─────────────────────────────────────────────────────────
 
-pub fn surround_config(s: &Surround, hrir: &str, target: Option<&str>) -> String {
+pub fn surround_config(s: &Surround, hrir: &str, channels: u16, target: Option<&str>) -> String {
     let mut nodes = String::new();
     let mut links = String::new();
     let mut inputs = Vec::new();
@@ -177,7 +235,7 @@ pub fn surround_config(s: &Surround, hrir: &str, target: Option<&str>) -> String
         for (e, ear) in ["L", "R"].iter().enumerate() {
             nodes += &format!(
                 "            {{ type = builtin label = convolver name = conv{sp}_{ear} config = {{ filename = \"{hrir}\" channel = {} }} }}\n",
-                2 * i + e
+                hrir_channel(channels, i, e)
             );
             links += &format!("            {{ output = \"copy{sp}:Out\" input = \"conv{sp}_{ear}:In\" }}\n");
             links += &format!("            {{ output = \"conv{sp}_{ear}:Out\" input = \"mix{ear}:In {}\" }}\n", i + 1);
@@ -239,7 +297,8 @@ pub fn apply_surround(s: &Surround) -> Result<(), String> {
     }
     // Without the headset's sink the filter could end up playing into itself.
     let target = headset_node("Audio/Sink").map(|n| n.name).ok_or("sortie audio du casque introuvable : branchez le dongle")?;
-    let text = surround_config(s, &hrir_path().display().to_string(), Some(&target));
+    let (hrir, ch) = hrir_in_use(s)?;
+    let text = surround_config(s, &hrir, ch, Some(&target));
     if std::fs::read_to_string(surround_conf()).ok().as_deref() == Some(text.as_str()) && node_by_name(SURROUND_NODE).is_some() {
         return Ok(());
     }
@@ -266,7 +325,8 @@ pub fn set_surround_gains(s: &Surround) -> Result<(), String> {
         return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
     }
     let target = headset_node("Audio/Sink").map(|n| n.name);
-    write(&surround_conf(), &surround_config(s, &hrir_path().display().to_string(), target.as_deref()))
+    let (hrir, ch) = hrir_in_use(s)?;
+    write(&surround_conf(), &surround_config(s, &hrir, ch, target.as_deref()))
 }
 
 // ── Microphone ───────────────────────────────────────────────────────

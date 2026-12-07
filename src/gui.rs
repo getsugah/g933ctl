@@ -286,6 +286,7 @@ impl Ui {
         // Surround, microphone, profiles, custom EQ presets
         let more = More::new();
         eqc.append(&more.eq_row);
+        header.insert_child_after(&more.header_toggle, Some(&brand));
 
         // Layout
         let grid = gtk::Grid::new();

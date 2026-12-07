@@ -16,7 +16,13 @@ pub struct More {
     /// Row appended to the equalizer card.
     pub eq_row: gtk::Box,
 
-    sur_switch: gtk::Switch,
+    sur_on: gtk::Button,
+    sur_off: gtk::Button,
+    /// Always-visible surround button in the window header.
+    pub header_toggle: gtk::Button,
+    sur_kemar: gtk::Button,
+    sur_file: gtk::Button,
+    sur_file_label: gtk::Label,
     sur_status: gtk::Label,
     sur_scales: Vec<(gtk::Scale, gtk::Label)>,
     sur_reset: gtk::Button,
@@ -67,16 +73,34 @@ fn csv(s: &str) -> Vec<String> {
 impl More {
     pub fn new() -> Self {
         // Surround
-        let (sc, sh) = card("Surround virtuel 7.1", "accent-orange");
-        let sur_switch = gtk::Switch::new();
-        sur_switch.set_valign(gtk::Align::Center);
-        sur_switch.set_hexpand(true);
-        sur_switch.set_halign(gtk::Align::End);
-        sh.append(&sur_switch);
+        let (sc, _) = card("Surround virtuel 7.1", "accent-orange");
         sc.append(&label(
             "Crée la sortie audio « G933 Surround 7.1 » : les jeux et films en 5.1 / 7.1 sont restitués en son binaural, comme le DTS Headphone:X de G HUB.",
             "muted wrap",
         ));
+        let onoff = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        onoff.add_css_class("tiles");
+        onoff.set_homogeneous(true);
+        let sur_on = tile("Activé");
+        let sur_off = tile("Désactivé");
+        onoff.append(&sur_on);
+        onoff.append(&sur_off);
+        sc.append(&onoff);
+        let header_toggle = gtk::Button::with_label("Surround 7.1");
+        header_toggle.add_css_class("tile");
+        header_toggle.set_valign(gtk::Align::Center);
+        header_toggle.set_tooltip_text(Some("Activer / désactiver le surround virtuel 7.1"));
+        let sig = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        sig.add_css_class("tiles");
+        sig.set_homogeneous(true);
+        let sur_kemar = tile("KEMAR (inclus)");
+        let sur_file = tile("Fichier HeSuVi…");
+        sig.append(&sur_kemar);
+        sig.append(&sur_file);
+        sc.append(&label("Signature (réponse d'oreille)", "row-title"));
+        sc.append(&sig);
+        let sur_file_label = label("", "muted wrap");
+        sc.append(&sur_file_label);
         let sur_status = label("", "value");
         sc.append(&sur_status);
         let grid = gtk::Grid::new();
@@ -178,7 +202,12 @@ impl More {
             mic_card: mc,
             profiles_card: pc,
             eq_row,
-            sur_switch,
+            sur_on,
+            sur_off,
+            header_toggle,
+            sur_kemar,
+            sur_file,
+            sur_file_label,
             sur_status,
             sur_scales,
             sur_reset,
@@ -212,15 +241,46 @@ impl More {
     pub fn connect(ui: &Rc<Ui>) {
         let m = &ui.more;
         // Surround
-        let u = ui.clone();
-        m.sur_switch.connect_active_notify(move |s| {
-            if u.filling.get() {
-                return;
-            }
-            let mut sur: Surround = Self::cfg(&u).surround;
-            sur.enabled = s.is_active();
-            u.more.sur_status.set_text(if sur.enabled { "Activation…" } else { "Désactivation…" });
+        fn set_enabled(u: &Rc<Ui>, on: bool) {
+            let mut sur: Surround = More::cfg(u).surround;
+            sur.enabled = on;
+            u.more.sur_status.set_text(if on { "Activation…" } else { "Désactivation…" });
             u.send(Cmd::Surround(sur));
+        }
+        fn set_hrir(u: &Rc<Ui>, hrir: Option<String>) {
+            let mut sur: Surround = More::cfg(u).surround;
+            sur.hrir = hrir;
+            u.send(Cmd::Surround(sur));
+        }
+        let u = ui.clone();
+        m.sur_on.connect_clicked(move |_| set_enabled(&u, true));
+        let u = ui.clone();
+        m.sur_off.connect_clicked(move |_| set_enabled(&u, false));
+        let u = ui.clone();
+        m.header_toggle.connect_clicked(move |_| {
+            let on = Self::cfg(&u).surround.enabled;
+            set_enabled(&u, !on);
+        });
+        let u = ui.clone();
+        m.sur_kemar.connect_clicked(move |_| set_hrir(&u, None));
+        let u = ui.clone();
+        m.sur_file.connect_clicked(move |_| {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("Fichiers WAV"));
+            filter.add_pattern("*.wav");
+            filter.add_pattern("*.WAV");
+            let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            let dialog = gtk::FileDialog::builder().title("Fichier HRIR HeSuVi (14 canaux)").filters(&filters).build();
+            let u2 = u.clone();
+            dialog.open(Some(&u.window), None::<&gtk::gio::Cancellable>, move |r| {
+                let Ok(file) = r else { return };
+                let Some(path) = file.path() else { return };
+                match g933ctl::audio::import_hrir(&path) {
+                    Ok(p) => set_hrir(&u2, Some(p)),
+                    Err(e) => u2.more.sur_file_label.set_text(&format!("Fichier refusé : {e}")),
+                }
+            });
         });
         for (i, (s, v)) in m.sur_scales.iter().enumerate() {
             let u = ui.clone();
@@ -332,7 +392,19 @@ impl More {
 
         // Surround
         if changed(&|p| format!("{:?}{:?}", p.cfg.surround, p.audio.surround_running)) {
-            m.sur_switch.set_active(c.surround.enabled);
+            let on = c.surround.enabled;
+            for (b, active) in [(&m.sur_on, on), (&m.sur_off, !on), (&m.header_toggle, on), (&m.sur_kemar, c.surround.hrir.is_none()), (&m.sur_file, c.surround.hrir.is_some())] {
+                if active {
+                    b.add_css_class("on");
+                } else {
+                    b.remove_css_class("on");
+                }
+            }
+            m.header_toggle.set_label(if on { "Surround 7.1 : ON" } else { "Surround 7.1 : OFF" });
+            m.sur_file_label.set_text(&match &c.surround.hrir {
+                Some(p) => format!("Fichier : {}", std::path::Path::new(p).file_name().map_or(p.clone(), |n| n.to_string_lossy().into())),
+                None => "Mesures du mannequin KEMAR (MIT), égalisées en champ diffus.".into(),
+            });
             for ((sc, v), g) in m.sur_scales.iter().zip(c.surround.gains) {
                 sc.set_value((g * 100.0) as f64);
                 v.set_text(&format!("{:.0} %", g * 100.0));

@@ -23,7 +23,8 @@ Commandes :
   light <zone> cycle [période ms] [intensité %]
   gkeys                          affiche les appuis sur G1-G3 (Ctrl+C pour quitter)
   surround on|off                surround virtuel 7.1 (sortie PipeWire « G933 Surround 7.1 »)
-  surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 50)
+  surround levels <8 valeurs %>  niveaux FL FR FC LFE RL RR SL SR (défaut 70)
+  surround hrir <fichier.wav|kemar>  signature : fichier HeSuVi 14 canaux, ou KEMAR inclus
   mic volume [0-150]             volume du micro
   mic denoise on|off             réduction de bruit (source « G933 Micro (réduction de bruit) »)
   mic agc on|off                 réglage automatique du gain du micro
@@ -205,6 +206,12 @@ pub fn run(args: &[String]) -> Result<()> {
             cfg.surround.enabled = *v == "on";
             audio::apply_surround(&cfg.surround).map_err(audio_err)?;
         }
+        ["surround", "hrir", f] => {
+            cfg.surround.hrir = if *f == "kemar" { None } else { Some(audio::import_hrir(std::path::Path::new(f)).map_err(audio_err)?) };
+            if cfg.surround.enabled {
+                audio::apply_surround(&cfg.surround).map_err(audio_err)?;
+            }
+        }
         ["surround", "levels", rest @ ..] if rest.len() == 8 => {
             for (g, v) in cfg.surround.gains.iter_mut().zip(rest) {
                 *g = num::<f32>(Some(&v.to_string()), 50.0).clamp(0.0, 200.0) / 100.0;
@@ -221,7 +228,8 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         ["debug-surround-conf", hrir, target @ ..] => {
-            print!("{}", audio::surround_config(&cfg.surround, hrir, target.first().copied()));
+            let ch = audio::wav_channels(std::path::Path::new(hrir)).unwrap_or(16);
+            print!("{}", audio::surround_config(&cfg.surround, hrir, ch, target.first().copied()));
             return Ok(());
         }
         ["debug-mic-conf", target @ ..] => {
