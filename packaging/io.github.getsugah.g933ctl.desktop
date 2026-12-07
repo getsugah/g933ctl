@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=G933
+GenericName=Réglages du casque
+Comment=Batterie, retour micro, égaliseur, éclairage et touches G du casque Logitech G933
+Exec=g933ctl
+Icon=io.github.getsugah.g933ctl
+Terminal=false
+Categories=AudioVideo;Audio;Settings;HardwareSettings;
+Keywords=logitech;g933;g935;casque;headset;sidetone;égaliseur;equalizer;rgb;
+StartupNotify=true

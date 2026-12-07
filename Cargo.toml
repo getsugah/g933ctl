@@ -1,0 +1,43 @@
+[package]
+name = "g933ctl"
+version = "0.1.0"
+edition = "2021"
+description = "All-in-one control app for the Logitech G933 wireless headset (battery, sidetone, equalizer, lighting, G-keys)"
+license = "GPL-3.0-or-later"
+authors = ["getsugah <145899987+getsugah@users.noreply.github.com>"]
+readme = "README.md"
+
+[profile.release]
+strip = true
+lto = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "g933ctl"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+
+[package.metadata.generate-rpm]
+summary = "All-in-one control app for the Logitech G933 / G935 wireless headset"
+assets = [
+    { source = "target/release/g933ctl", dest = "/usr/bin/g933ctl", mode = "755" },
+    { source = "packaging/70-g933ctl.rules", dest = "/usr/lib/udev/rules.d/70-g933ctl.rules", mode = "644" },
+    { source = "packaging/io.github.getsugah.g933ctl.desktop", dest = "/usr/share/applications/io.github.getsugah.g933ctl.desktop", mode = "644" },
+    { source = "packaging/io.github.getsugah.g933ctl.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.getsugah.g933ctl.svg", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/g933ctl/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/g933ctl/LICENSE", mode = "644", doc = true },
+]
+post_install_script = "packaging/rpm/post_install.sh"
+post_uninstall_script = "packaging/rpm/post_uninstall.sh"
+
+[package.metadata.generate-rpm.requires]
+gtk4 = ">= 4.12"
+libadwaita = ">= 1.5"

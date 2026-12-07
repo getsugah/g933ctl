@@ -1,0 +1,81 @@
+/* g933ctl — palette GameShift (fond nuit, cartes à liseré turquoise / orange, tuiles). */
+
+@define-color dash_bg #071118;
+@define-color dash_text #eef4f7;
+@define-color dash_muted #b7c4cd;
+@define-color dash_line #1c4f5a;
+@define-color dash_teal #19d6d0;
+@define-color dash_orange #ff8a2a;
+@define-color dash_ok #3fe27c;
+@define-color dash_tile_line #2c3d48;
+@define-color accent_bg_color #0fb2ad;
+@define-color accent_color #22e4dc;
+
+window.dash-window {
+  color: @dash_text;
+  background-color: @dash_bg;
+  background-image:
+    radial-gradient(circle at 8% -10%, alpha(#0f3440, 0.95) 0%, transparent 45%),
+    radial-gradient(circle at 105% 0%, alpha(#2a1a10, 0.95) 0%, transparent 40%);
+}
+window.dash-window headerbar { background: transparent; box-shadow: none; }
+
+.dash { padding: 4px 18px 32px; }
+.dash-header { margin-bottom: 4px; }
+.brand-top { font-size: 24px; font-weight: 800; letter-spacing: 1px; }
+.brand-bottom { font-size: 12px; font-weight: 800; letter-spacing: 3px; color: #ff6a2b; }
+
+.status-pill { padding: 8px 14px; border-radius: 999px; border: 1px solid @dash_tile_line;
+  background: #101b23; font-weight: 700; }
+.status-pill .dot { min-width: 10px; min-height: 10px; border-radius: 999px; background: #c0392b;
+  box-shadow: 0 0 8px #c0392b; }
+.status-pill.idle .dot { background: #ffc35a; box-shadow: 0 0 8px #ffc35a; }
+.status-pill.on .dot { background: @dash_ok; box-shadow: 0 0 10px @dash_ok; }
+
+.card-dash { padding: 16px 18px; border-radius: 14px; border: 1px solid @dash_line;
+  background-image: linear-gradient(160deg, #0e2b34 0%, #0a1d26 60%, #08161e 100%);
+  box-shadow: inset 0 1px alpha(white, 0.06), 0 3px 6px alpha(black, 0.28); }
+.card-dash.accent-teal { border-color: #1fc4bf; box-shadow: 0 0 14px alpha(#00d8d0, 0.18), inset 0 1px alpha(#8ffff6, 0.12); }
+.card-dash.accent-orange { border-color: #e0741e;
+  background-image: linear-gradient(160deg, #2a1d16 0%, #16161a 55%, #0c1219 100%);
+  box-shadow: 0 0 14px alpha(#ff7a00, 0.18), inset 0 1px alpha(#ffc27a, 0.12); }
+.card-title { font-size: 17px; font-weight: 700; }
+.row-title { font-size: 14px; font-weight: 600; }
+.muted { color: @dash_muted; font-size: 13px; }
+.value { color: @dash_teal; font-weight: 700; }
+.big { font-size: 44px; font-weight: 800; }
+.big.teal { color: @dash_teal; }
+.big.orange { color: @dash_orange; }
+
+.live { font-size: 11px; font-weight: 800; letter-spacing: 2px; padding: 3px 8px; border-radius: 6px;
+  color: #032a2c; background: @dash_teal; }
+
+levelbar.dash-bar trough { min-height: 10px; border-radius: 5px; background: #24323c; border: none; }
+levelbar.dash-bar block.filled { border-radius: 5px; background-image: linear-gradient(90deg, #0fb2ad, #22e4dc); }
+levelbar.dash-bar block.empty { background: transparent; }
+
+scale trough { background: #24323c; min-height: 6px; min-width: 6px; border-radius: 4px; }
+scale highlight { background-image: linear-gradient(90deg, #0fb2ad, #22e4dc); border-radius: 4px; }
+scale.orange-scale highlight { background-image: linear-gradient(90deg, #ff7a00, #ffa040); }
+scale slider { background: #eef4f7; min-width: 16px; min-height: 16px; }
+
+.tiles button.tile, button.tile { min-height: 40px; padding: 4px 10px; border-radius: 10px;
+  border: 1px solid @dash_tile_line; background-image: linear-gradient(180deg, #1a2630, #121b23);
+  color: #e6ecf0; font-weight: 600; box-shadow: none; }
+button.tile:hover { border-color: #3f5a6a; }
+button.tile.on { color: white; border-color: #20e2d8;
+  background-image: linear-gradient(180deg, #0b5a5e, #063a40); box-shadow: 0 0 10px alpha(#00d8d0, 0.35); }
+
+.eq { margin-top: 6px; }
+.eq-val { font-weight: 700; color: @dash_teal; }
+.eq-freq { font-size: 12px; }
+.eq scale highlight { background: none; }
+.eq scale slider { background: @dash_teal; box-shadow: 0 0 8px alpha(#00d8d0, 0.6); }
+
+.gkey { min-width: 44px; min-height: 34px; border-radius: 8px; border: 1px solid @dash_tile_line;
+  background: #121b23; font-weight: 800; color: @dash_muted; }
+.gkey.pressed { color: #2a1404; background: @dash_orange; border-color: #ffa040;
+  box-shadow: 0 0 12px alpha(#ff7a00, 0.6); }
+
+entry { background: #18222b; border: 1px solid @dash_tile_line; }
+spinbutton { background: #18222b; }

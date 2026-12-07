@@ -1,0 +1,3 @@
+# Logitech G933 (0a5b) / G935 (0a87) wireless dongles: give the logged-in user access
+# to the HID++ interface (hidraw), so g933ctl runs without root.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0a5b|0a87", TAG+="uaccess"

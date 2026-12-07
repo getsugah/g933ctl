@@ -1,0 +1,202 @@
+//! Command-line interface: `g933ctl <command>`.
+
+use g933ctl::config::{Config, PRESETS};
+use g933ctl::g933::{EffectKind, Headset, Light};
+use g933ctl::hidpp::{self, Result};
+use std::time::Duration;
+
+pub const HELP: &str = "\
+g933ctl — casque Logitech G933 / G935
+
+Sans argument : ouvre l'application.
+
+Commandes :
+  status                         état du casque (batterie, sidetone, égaliseur, éclairage)
+  battery                        batterie seule (pour une barre d'état)
+  sidetone <0-100>               retour du micro dans le casque
+  eq <préréglage>                Plat, Basses+, FPS, Musique, Films, Voix
+  eq <g1> … <g10>                gains en dB (32 Hz … 16 kHz), de -12 à +12
+  light <logo|strips|all> off
+  light <zone> static <#rrggbb>
+  light <zone> breathe <#rrggbb> [période ms] [intensité %]
+  light <zone> cycle [période ms] [intensité %]
+  gkeys                          affiche les appuis sur G1-G3 (Ctrl+C pour quitter)
+  features                       liste brute des fonctions HID++
+
+Les réglages passés ici sont aussi enregistrés et réappliqués à chaque allumage
+quand l'application tourne.
+";
+
+fn open() -> Result<Headset> {
+    let Some((path, pid)) = Headset::find() else {
+        eprintln!("dongle G933/G935 introuvable");
+        std::process::exit(1)
+    };
+    let mut h = Headset::open(&path, pid).map_err(|e| {
+        if let hidpp::Error::Io(io) = &e {
+            if io.kind() == std::io::ErrorKind::PermissionDenied {
+                eprintln!("accès refusé à {} : installez la règle udev du paquet (ou lancez avec sudo)", path.display());
+                std::process::exit(1)
+            }
+        }
+        e
+    })?;
+    h.dev.swid = hidpp::SWID_CLI;
+    Ok(h)
+}
+
+fn color(s: &str) -> u32 {
+    u32::from_str_radix(s.trim_start_matches('#'), 16).unwrap_or_else(|_| die(&format!("couleur invalide : {s}")))
+}
+
+fn num<T: std::str::FromStr>(s: Option<&String>, d: T) -> T {
+    s.map(|s| s.parse().unwrap_or_else(|_| die(&format!("nombre invalide : {s}")))).unwrap_or(d)
+}
+
+fn die(m: &str) -> ! {
+    eprintln!("{m}");
+    std::process::exit(2)
+}
+
+fn hex(c: u32) -> String {
+    format!("#{c:06x}")
+}
+
+fn describe(l: &Light) -> String {
+    match l.effect {
+        EffectKind::Off => "éteint".into(),
+        EffectKind::Static => format!("fixe {}", hex(l.color)),
+        EffectKind::Breathe => format!("respiration {} {} ms {} %", hex(l.color), l.period_ms, l.intensity),
+        EffectKind::Cycle => format!("arc-en-ciel {} ms {} %", l.period_ms, l.intensity),
+    }
+}
+
+pub fn run(args: &[String]) -> Result<()> {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cfg = Config::load();
+    match a.as_slice() {
+        ["help" | "-h" | "--help"] => print!("{HELP}"),
+        ["--version" | "version"] => println!("g933ctl {}", env!("CARGO_PKG_VERSION")),
+        ["features"] => {
+            let mut h = open()?;
+            for (i, f) in h.dev.features()? {
+                println!("{i:2}  0x{f:04x}");
+            }
+        }
+        ["battery"] => {
+            let mut h = open()?;
+            match h.battery()? {
+                Some(b) => println!("{} %{}", b.percent, if b.charging { " (en charge)" } else { "" }),
+                None => println!("inconnue"),
+            }
+        }
+        ["status"] => {
+            let mut h = open()?;
+            println!("{} ({})", h.name()?, h.dev.path.display());
+            match h.battery() {
+                Err(e) if g933ctl::g933::is_headset_off(&e) => {
+                    println!("casque éteint ou hors de portée");
+                    return Ok(());
+                }
+                r => {
+                    let b = r?;
+                    if let Some(b) = b {
+                        println!("batterie   {} % ({} mV){}", b.percent, b.millivolts, if b.charging { ", en charge" } else { "" });
+                    }
+                }
+            }
+            println!("sidetone   {}", h.sidetone()?);
+            h.probe()?;
+            let info = h.eq.clone().unwrap_or_default();
+            let g = h.eq_gains()?;
+            let bands: Vec<String> = info
+                .bands
+                .iter()
+                .zip(&g)
+                .map(|(f, g)| if *f >= 1000 { format!("{}k:{g:+}", f / 1000) } else { format!("{f}:{g:+}") })
+                .collect();
+            println!("égaliseur  {}", bands.join(" "));
+            for z in h.zones.clone() {
+                println!("{:<10} {}", z.key(), describe(&h.light(z.index)?));
+            }
+            println!("touches G  {}", h.gkey_count);
+        }
+        ["sidetone", v] => {
+            let v: u8 = num(Some(&v.to_string()), 0).min(100);
+            open()?.set_sidetone(v)?;
+            cfg.sidetone = Some(v);
+        }
+        ["eq", rest @ ..] if !rest.is_empty() => {
+            let (gains, preset) = if rest.len() == 1 {
+                let p = PRESETS
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(rest[0]))
+                    .unwrap_or_else(|| die(&format!("préréglage inconnu : {}", rest[0])));
+                (p.1.to_vec(), Some(p.0.to_string()))
+            } else {
+                (rest.iter().map(|s| num(Some(&s.to_string()), 0i8)).collect(), None)
+            };
+            let mut h = open()?;
+            h.set_eq_gains(&gains)?;
+            cfg.eq = Some(h.eq_gains()?);
+            cfg.eq_preset = preset;
+        }
+        ["light", zone, effect, rest @ ..] => {
+            let kind = EffectKind::parse(effect).unwrap_or_else(|| die(&format!("effet inconnu : {effect}")));
+            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+            let d = Light::default();
+            let l = match kind {
+                EffectKind::Off => Light { effect: kind, ..d },
+                EffectKind::Static => Light { effect: kind, color: color(rest.first().map_or("ffffff", |s| s)), ..d },
+                EffectKind::Breathe => Light {
+                    effect: kind,
+                    color: color(rest.first().map_or("00b6ff", |s| s)),
+                    period_ms: num(rest.get(1), 4000),
+                    intensity: num(rest.get(2), 100),
+                },
+                EffectKind::Cycle => Light { effect: kind, period_ms: num(rest.first(), 10000), intensity: num(rest.get(1), 100), ..d },
+            };
+            let mut h = open()?;
+            h.probe()?;
+            let zones: Vec<_> = h.zones.iter().filter(|z| *zone == "all" || z.key() == *zone).cloned().collect();
+            if zones.is_empty() {
+                die(&format!("zone inconnue : {zone} (logo, strips ou all)"));
+            }
+            for z in zones {
+                h.set_light(z.index, &l)?;
+                cfg.lights.insert(z.key(), l);
+            }
+        }
+        ["gkeys"] => {
+            let mut h = open()?;
+            h.divert_gkeys(true)?;
+            println!("touches G détournées : appuyez sur G1-G3 (Ctrl+C pour quitter)");
+            let mut held = 0u16;
+            loop {
+                for ev in h.events(Duration::from_secs(1))? {
+                    match ev {
+                        g933ctl::g933::Event::GKeys(m) => {
+                            for k in 0..16 {
+                                if m & !held & (1 << k) != 0 {
+                                    println!("G{} pressée", k + 1);
+                                }
+                            }
+                            held = m;
+                        }
+                        g933ctl::g933::Event::Other(m) => {
+                            println!("événement fonction {} fn {} : {:02x?}", m.feature, m.function, &m.params[..6])
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => die(HELP),
+    }
+    if cfg != Config::load() {
+        if let Err(e) = cfg.save() {
+            eprintln!("réglage appliqué mais non enregistré : {e}");
+        }
+    }
+    Ok(())
+}
