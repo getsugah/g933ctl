@@ -1,6 +1,6 @@
 [package]
 name = "g933ctl"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 description = "All-in-one control app for the Logitech G933 wireless headset (battery, sidetone, equalizer, lighting, G-keys)"
 license = "GPL-3.0-or-later"
@@ -41,7 +41,7 @@ One application for the Logitech G933 / G935 wireless headset: battery, sidetone
 switched by game, virtual 7.1 surround and microphone noise reduction (PipeWire)."""
 assets = [
     ["target/release/g933ctl", "usr/bin/", "755"],
-    ["packaging/70-g933ctl.rules", "usr/lib/udev/rules.d/", "644"],
+    ["packaging/70-g933ctl-debian.rules", "usr/lib/udev/rules.d/70-g933ctl.rules", "644"],
     ["packaging/io.github.getsugah.g933ctl.desktop", "usr/share/applications/", "644"],
     ["packaging/io.github.getsugah.g933ctl.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["data/hrir-kemar-7.1.wav", "usr/share/g933ctl/", "644"],

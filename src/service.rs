@@ -211,7 +211,7 @@ impl Worker {
                 Err(e) => {
                     let msg = match &e {
                         Error::Io(io) if io.kind() == std::io::ErrorKind::PermissionDenied => {
-                            format!("accès refusé à {} — règle udev absente ?", path.display())
+                            format!("Accès refusé à {} : débranchez et rebranchez le dongle", path.display())
                         }
                         _ => e.to_string(),
                     };

@@ -46,7 +46,10 @@ fn open() -> Result<Headset> {
     let mut h = Headset::open(&path, pid).map_err(|e| {
         if let hidpp::Error::Io(io) = &e {
             if io.kind() == std::io::ErrorKind::PermissionDenied {
-                eprintln!("accès refusé à {} : installez la règle udev du paquet (ou lancez avec sudo)", path.display());
+                eprintln!(
+                    "accès refusé à {} :\n  1. débranchez et rebranchez le dongle (la règle udev du paquet s'applique au branchement) ;\n  2. sinon : sudo udevadm trigger --subsystem-match=hidraw --action=change ;\n  3. Debian/Ubuntu : votre utilisateur doit être dans le groupe plugdev (id -nG), puis reconnectez-vous.",
+                    path.display()
+                );
                 std::process::exit(1)
             }
         }

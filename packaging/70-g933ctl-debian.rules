@@ -1,0 +1,6 @@
+# Logitech G933 (0a5b) / G935 (0a87) wireless dongles: give access to the HID++ interface
+# (hidraw) so g933ctl runs without root.
+# - uaccess: the user of the active local session (systemd-logind);
+# - group plugdev: fallback for sessions logind does not manage (Debian puts the first user
+#   in plugdev).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0a5b|0a87", MODE="0660", GROUP="plugdev", TAG+="uaccess"
