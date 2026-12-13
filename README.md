@@ -34,14 +34,20 @@ L'interface s'adapte à la largeur de la fenêtre : une, deux ou trois colonnes.
 Paquets dans les [releases](../../releases) :
 
 ```sh
-sudo dnf install ./g933ctl-0.4.6-1.x86_64.rpm      # Fedora 44+
-sudo apt install ./g933ctl_0.4.6-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
+sudo dnf install ./g933ctl-0.4.7-1.x86_64.rpm      # Fedora 44+
+sudo apt install ./g933ctl_0.4.7-1_amd64.deb       # Ubuntu 24.04+, Debian 13+, Mint 22…
 ```
 
 Les paquets installent une règle udev (`uaccess`) qui donne l'accès au dongle à l'utilisateur
 connecté : pas besoin de `sudo`. Si l'application dit « accès refusé », débranchez puis
 rebranchez le dongle. Sous GNOME, l'icône de la zone de notification demande l'extension
 AppIndicator.
+
+Ils installent aussi une règle WirePlumber qui fait cadencer le son par la sortie du casque
+plutôt que par son micro. Sans elle, quand le micro reste ouvert (réduction de bruit,
+indicateur de niveau), la sortie se resynchronise régulièrement sur l'horloge du micro et le son
+grésille. La règle s'applique à la prochaine session, ou tout de suite avec
+`systemctl --user restart wireplumber`.
 
 ## Commande en ligne
 
